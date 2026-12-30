@@ -9,7 +9,14 @@ function M.push(stack, value)
 end
 
 function M.pop(stack)
+  if #stack.items == 0 then
+    return nil, "empty"
+  end
   return table.remove(stack.items)
+end
+
+function M.peek(stack)
+  return stack.items[#stack.items]
 end
 
 function M.size(stack)
