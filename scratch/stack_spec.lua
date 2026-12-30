@@ -21,3 +21,4 @@ describe("stack", function()
     assert(stack.size(s) == 1)
   end)
 end)
+-- scratch
