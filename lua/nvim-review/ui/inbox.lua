@@ -498,16 +498,83 @@ local function toggle_scope()
   M.refresh()
 end
 
-local function filter()
-  vim.ui.input({
-    prompt = "Filter (text, author:x, label:x, review:unapproved, checks:failing, draft:no): ",
-    default = state.filter or "",
-  }, function(input)
-    if input ~= nil then
-      state.filter = input
-      render()
+local filter_values = {
+  review = { "unapproved", "approved", "changes" },
+  checks = { "failing", "passing", "running" },
+  draft = { "no", "yes" },
+}
+local filter_keys = { "author:", "label:", "review:", "checks:", "draft:", "repo:" }
+
+--- Authors, labels and repositories of the pull requests the inbox holds.
+local function known(key)
+  local seen, out = {}, {}
+  local function add(value)
+    if value and value ~= "" and not seen[value:lower()] then
+      seen[value:lower()] = true
+      out[#out + 1] = value
     end
+  end
+  local data = state.data or state.partial or {}
+  for _, list in pairs(data) do
+    for _, pr in ipairs(type(list) == "table" and list or {}) do
+      if key == "author" then
+        add(pr.author and pr.author.login)
+      elseif key == "repo" then
+        add(pr.repository and pr.repository.nameWithOwner)
+      elseif key == "label" then
+        for _, l in ipairs(pr.labels and pr.labels.nodes or {}) do
+          -- A filter term ends at a space, so only the first word can be completed.
+          add((l.name:match("^%S+")))
+        end
+      end
+    end
+  end
+  table.sort(out, function(a, b)
+    return a:lower() < b:lower()
   end)
+  return out
+end
+
+--- Completions for the filter prompt: the term names, then each term's
+--- values. Names that start with what was typed come first, then names that
+--- merely contain it.
+function M.complete_filter(arglead)
+  local token = arglead:match("%S*$")
+  local before = arglead:sub(1, #arglead - #token)
+  local key, value = token:match("^(%a+):(.*)$")
+  local pool, prefix, typed
+  if key then
+    pool = filter_values[key:lower()] or known(key:lower())
+    prefix, typed = before .. key .. ":", value:lower()
+  else
+    pool, prefix, typed = filter_keys, before, token:lower()
+  end
+  local starts, contains = {}, {}
+  for _, candidate in ipairs(pool) do
+    local at = candidate:lower():find(typed, 1, true)
+    if at == 1 then
+      starts[#starts + 1] = prefix .. candidate
+    elseif at then
+      contains[#contains + 1] = prefix .. candidate
+    end
+  end
+  return vim.list_extend(starts, contains)
+end
+
+local function filter()
+  -- The built-in prompt, so that <Tab> completion works whatever input
+  -- plugin is installed.
+  local ok, input = pcall(vim.fn.input, {
+    prompt = "Filter (<Tab> completes: author: label: review: checks: draft: repo:): ",
+    default = state.filter or "",
+    completion = "customlist,v:lua.require'nvim-review.ui.inbox'.complete_filter",
+    cancelreturn = vim.NIL,
+  })
+  vim.cmd("redraw")
+  if ok and input ~= vim.NIL and input ~= nil then
+    state.filter = vim.trim(input)
+    render()
+  end
 end
 
 local function jump_section(dir)

@@ -125,3 +125,33 @@ describe("review state", function()
       { state = "APPROVED" }, { state = "CHANGES_REQUESTED" } } } }))
   end)
 end)
+
+describe("inbox filter completion", function()
+  local inbox = require("nvim-review.ui.inbox")
+  local function pr(login, repo, labels)
+    local nodes = {}
+    for _, name in ipairs(labels or {}) do
+      nodes[#nodes + 1] = { name = name }
+    end
+    return { author = { login = login }, repository = { nameWithOwner = repo }, labels = { nodes = nodes } }
+  end
+
+  it("offers term names, then values, keeping what was typed before", function()
+    inbox.state.partial, inbox.state.data = nil, {
+      direct = { pr("jdoe", "acme/web", { "backend" }), pr("Asmith", "acme/api", { "needs review" }) },
+      mine = { pr("jdoe", "acme/web"), pr("joan", "acme/web") },
+    }
+    eq({ "author:", "label:", "review:", "checks:", "draft:", "repo:" }, inbox.complete_filter(""))
+    eq({ "review:", "repo:" }, inbox.complete_filter("re"))
+    eq({ "author:jdoe", "author:joan" }, inbox.complete_filter("author:j"))
+    eq({ "author:Asmith", "author:jdoe", "author:joan" }, inbox.complete_filter("author:"))
+    eq({ "author:Asmith" }, inbox.complete_filter("author:smi"), "matches inside a name too")
+    eq({ "paging review:unapproved" }, inbox.complete_filter("paging review:un"))
+    eq({ "author:jdoe checks:failing", "author:jdoe checks:passing", "author:jdoe checks:running" },
+      inbox.complete_filter("author:jdoe checks:"))
+    eq({ "label:backend", "label:needs" }, inbox.complete_filter("label:"))
+    eq({ "repo:acme/api", "repo:acme/web" }, inbox.complete_filter("repo:"))
+    eq({}, inbox.complete_filter("author:zzz"))
+    inbox.state.data = nil
+  end)
+end)

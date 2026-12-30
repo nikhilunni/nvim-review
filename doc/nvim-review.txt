@@ -88,7 +88,8 @@ Inbox ~
 
 Filter terms, combined with spaces: plain text, author:x, label:x, repo:x,
 review:unapproved | approved | changes, checks:failing | passing | running,
-draft:yes | no.
+draft:yes | no. <Tab> in the prompt completes term names and their values,
+including the authors, labels and repositories currently in the inbox.
 
 Overview ~
   d <Tab>    diff                    A          approve
