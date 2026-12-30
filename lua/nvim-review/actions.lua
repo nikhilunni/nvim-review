@@ -403,7 +403,11 @@ function M.update_branch(s)
   if not loaded(s) then
     return
   end
-  if s.pr.viewerCanUpdateBranch == false then
+  if s.behind == 0 then
+    util.notify(("%s already has everything from %s."):format(s.pr.headRefName, s.pr.baseRefName))
+    return
+  end
+  if s.behind == nil and s.pr.viewerCanUpdateBranch == false then
     util.notify("The branch is already up to date, or you cannot update it.")
     return
   end

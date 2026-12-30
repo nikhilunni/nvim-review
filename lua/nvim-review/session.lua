@@ -86,6 +86,17 @@ function Session:fetch()
   end
   self.loaded = true
   self.error = nil
+  -- How far the branch is behind its base. GitHub's own "can update" flag is
+  -- only reliable in repositories that require up-to-date branches, so count.
+  self.behind = nil
+  if self.pr.state == "OPEN" and self.pr.baseRefName and self.pr.headRefOid then
+    -- By branch name: the base commit GitHub reports for a pull request can lag behind the branch.
+    local ok, cmp = pcall(gh.rest, "GET", ("repos/%s/%s/compare/%s...%s"):format(
+      self.owner, self.name, self.pr.baseRefName, self.pr.headRefOid), nil, { "--jq", "{behind_by}" })
+    if ok and type(cmp) == "table" then
+      self.behind = cmp.behind_by
+    end
+  end
 end
 
 --- Reload from GitHub and redraw. Safe to call from anywhere.

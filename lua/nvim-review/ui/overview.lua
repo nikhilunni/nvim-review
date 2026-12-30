@@ -208,7 +208,8 @@ function M.render(s)
     line[#line + 1] = { pr.author.login, "NvimReviewAuthor" }
     if pr.baseRefName then
       local commits = pr.commits and pr.commits.totalCount
-      line[#line + 1] = { (" wants to merge %s into "):format(commits and (commits .. " commit" .. (commits == 1 and "" or "s")) or "changes") }
+      local verb = pr.state == "MERGED" and " merged %s into " or " wants to merge %s into "
+      line[#line + 1] = { verb:format(commits and (commits .. " commit" .. (commits == 1 and "" or "s")) or "changes") }
       line[#line + 1] = { pr.baseRefName, "NvimReviewLabel" }
       line[#line + 1] = { " from " }
       line[#line + 1] = { pr.headRefName or "?", "NvimReviewLabel" }
@@ -295,8 +296,9 @@ function M.render(s)
 
     local branch, branch_hl = model.branch_summary(pr)
     if branch then
-      if s.diff and s.diff.behind and s.diff.behind > 0 then
-        branch = ("%d commit%s behind %s"):format(s.diff.behind, s.diff.behind == 1 and "" or "s", pr.baseRefName)
+      local behind = s.behind or (s.diff and s.diff.behind)
+      if behind and behind > 0 then
+        branch = ("%d commit%s behind %s"):format(behind, behind == 1 and "" or "s", pr.baseRefName)
           .. (pr.mergeable == "CONFLICTING" and " · conflicts" or " · no conflicts")
       end
       doc:add({ label("Branch"), { branch, branch_hl } })
