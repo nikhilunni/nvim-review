@@ -26,3 +26,5 @@ end
 return M
 
 -- layer 1: Add clear to the stack
+
+-- layer 2: Add is_empty to the stack
