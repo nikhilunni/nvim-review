@@ -107,6 +107,7 @@ of the count.
 | `]s` `[s` | Next / previous pull request in the stack |
 | `<CR>` | Open the pull request under the cursor (in the stack list) |
 | `gi` | Go to the inbox, keeping this pull request open |
+| `}` `{` | Next / previous block of the description, activity entry or section |
 | `]]` `[[` `gx` `R` `q` | Sections, browser, refresh, close (back to the inbox) |
 
 Anything that writes to GitHub asks first.

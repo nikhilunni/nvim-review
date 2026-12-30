@@ -109,6 +109,7 @@ Overview ~
   ]s [s      up / down the stack     <CR>       open a pull request in the stack
   gi         inbox (keeps this open)
   ]] [[      sections                gx R q     browser, refresh, close
+  } {        block of the description, activity entry or section
 
 Diff ~
   ]c [c      change                  ]f [f      file

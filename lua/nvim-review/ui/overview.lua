@@ -106,6 +106,11 @@ local function activity(doc, s, width)
     line[#line + 1] = { age, "NvimReviewDim" }
     return line
   end
+  -- The first line of an entry is marked, so that } and { can step by entry.
+  local function add_head(line, data)
+    doc:add(line, vim.tbl_extend("force", data or {}, { entry = true }))
+  end
+
   local function body(text, data, limit)
     if not text or vim.trim(text) == "" then
       return
@@ -136,7 +141,7 @@ local function activity(doc, s, width)
       end
       local count = j - i + 1
       local author = first.author and (first.author.user or { login = first.author.name }) or nil
-      doc:add(head(author, {
+      add_head(head(author, {
         { count == 1 and " pushed 1 commit" or (" pushed " .. count .. " commits") },
       }, items[j].commit.committedDate))
       for k = i, j do
@@ -156,7 +161,7 @@ local function activity(doc, s, width)
       local text = review_text[item.state]
       if text then
         local n = item.comments and item.comments.totalCount or 0
-        doc:add(head(item.author, {
+        add_head(head(item.author, {
           { " " .. text[1], text[2] },
           { n > 0 and (" · " .. n .. " inline comment" .. (n == 1 and "" or "s")) or "", "NvimReviewDim" },
         }, item.submittedAt))
@@ -164,22 +169,22 @@ local function activity(doc, s, width)
         shown = shown + 1
       end
     elseif kind == "IssueComment" then
-      doc:add(head(item.author, { { " commented", "NvimReviewDim" } }, item.createdAt), { url = item.url })
+      add_head(head(item.author, { { " commented", "NvimReviewDim" } }, item.createdAt), { url = item.url })
       local bot = item.author and (item.author.__typename == "Bot" or item.author.login:find("%[bot%]$"))
       body(item.body, { url = item.url }, bot and 3 or 12)
       shown = shown + 1
     elseif kind == "HeadRefForcePushedEvent" then
       local before = item.beforeCommit and item.beforeCommit.abbreviatedOid or "?"
       local after = item.afterCommit and item.afterCommit.abbreviatedOid or "?"
-      doc:add(head(item.actor, { { " force-pushed " .. before .. " → " .. after } }, item.createdAt))
+      add_head(head(item.actor, { { " force-pushed " .. before .. " → " .. after } }, item.createdAt))
       shown = shown + 1
     elseif kind == "ReviewRequestedEvent" then
       local who = item.requestedReviewer
       local name = who and (who.login or (who.slug and "@" .. who.slug)) or "someone"
-      doc:add(head(item.actor, { { " requested a review from " .. name } }, item.createdAt))
+      add_head(head(item.actor, { { " requested a review from " .. name } }, item.createdAt))
       shown = shown + 1
     elseif event_text[kind] then
-      doc:add(head(item.actor, { { " " .. event_text[kind] } }, item.createdAt))
+      add_head(head(item.actor, { { " " .. event_text[kind] } }, item.createdAt))
       shown = shown + 1
     end
     i = i + 1
@@ -418,6 +423,40 @@ function M.render(s)
   end
 end
 
+--- A line with nothing on it: blank, a separator, or an empty line of a quote.
+local function is_blank(text)
+  return text == nil or not text:gsub("─", ""):gsub("^%s*[>%s]*$", ""):find("%S")
+end
+
+--- `}` and `{` over the overview: from block to block of the description,
+--- from entry to entry of the activity, and from section to section. With
+--- counts, in normal, visual and operator-pending mode.
+local function paragraph(s, dir)
+  return function()
+    local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+    local rows = s.screens.overview.rows or {}
+    local last, line = #lines, view.row()
+    for _ = 1, vim.v.count1 do
+      local i = line + dir
+      -- Leave the blank lines the cursor is on or next to, then run to the
+      -- next one, or to the first line of an activity entry.
+      while i >= 1 and i <= last and is_blank(lines[i]) do
+        i = i + dir
+      end
+      while i >= 1 and i <= last and not is_blank(lines[i]) and not (rows[i] and rows[i].entry) do
+        i = i + dir
+      end
+      line = math.max(1, math.min(last, i))
+    end
+    if line ~= view.row() then
+      if vim.fn.mode() == "n" then
+        vim.cmd("normal! m'")
+      end
+      vim.api.nvim_win_set_cursor(0, { line, 0 })
+    end
+  end
+end
+
 local function actions(s)
   local act = function(name)
     return function()
@@ -441,6 +480,8 @@ local function actions(s)
       "Stack: the pull request on top of this one", group = "View" },
     { "stack_prev", "[s", function() require("nvim-review.actions").stack_move(s, -1) end,
       "Stack: the pull request this one sits on", group = "View" },
+    { "next_paragraph", "}", paragraph(s, 1), "Next block, activity entry or section", mode = { "n", "x", "o" }, group = "View" },
+    { "prev_paragraph", "{", paragraph(s, -1), "Previous block, activity entry or section", mode = { "n", "x", "o" }, group = "View" },
     { "next_section", "]]", function()
       local rows = s.screens.overview.rows
       view.jump(rows, vim.api.nvim_buf_line_count(0), 1, function(d) return d and d.section end)
