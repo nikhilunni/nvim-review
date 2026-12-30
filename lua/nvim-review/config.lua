@@ -81,6 +81,11 @@ M.defaults = {
     -- Extra glob patterns (vim.glob syntax) that mark a file as a test file.
     patterns = {},
   },
+  -- While a pull request is open, do not announce (DirChanged) a directory
+  -- change caused by moving to a tab whose directory is outside any
+  -- repository. Plugins that scan the new directory would freeze the editor
+  -- on a home directory. false: announce every change.
+  quiet_directory_changes = true,
   -- Extra glob patterns that mark a file as generated.
   generated = {},
   -- Default merge method; nil uses the repository's own default.

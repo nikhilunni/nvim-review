@@ -381,4 +381,44 @@ function M.behind_count(root, base, head)
   return out and tonumber(out) or nil
 end
 
+--- A pull request's tab has the worktree as its directory, so moving between
+--- it and another tab changes Neovim's directory each time. Plugins that
+--- react to DirChanged can take that badly when the other tab's directory is
+--- not a project: a test adapter that searches a directory tree for its
+--- project files will search the whole home directory, with the editor
+--- frozen meanwhile.
+---
+--- So: when switching windows or tabs moves Neovim into a directory that is
+--- not inside a repository, that one DirChanged is not announced. The
+--- directory itself still changes, and :cd and friends are untouched.
+local guarded = false
+function M.guard_directory_changes()
+  if guarded then
+    return
+  end
+  guarded = true
+  vim.api.nvim_create_autocmd("DirChangedPre", {
+    group = vim.api.nvim_create_augroup("nvim-review-cwd", { clear = true }),
+    callback = function()
+      local event = vim.v.event
+      local config = require("nvim-review.config").options
+      if not event.changed_window or config.quiet_directory_changes == false then
+        return
+      end
+      if next(require("nvim-review.session").sessions) == nil then
+        return
+      end
+      local dir = event.directory
+      if type(dir) ~= "string" or (dir ~= vim.uv.os_homedir() and vim.fs.root(dir, ".git")) then
+        return
+      end
+      local old = vim.o.eventignore
+      vim.opt.eventignore:append("DirChanged")
+      vim.schedule(function()
+        vim.o.eventignore = old
+      end)
+    end,
+  })
+end
+
 return M

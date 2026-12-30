@@ -8,6 +8,7 @@ CONTENTS                                                         *nvim-review*
   Screens ................. |nvim-review-screens|
   Keys .................... |nvim-review-keys|
   Options ................. |nvim-review-options|
+  Working directory ....... |nvim-review-directory|
   Notifications ........... |nvim-review-notifications|
   Requests to GitHub ...... |nvim-review-requests|
   Highlights .............. |nvim-review-highlights|
@@ -199,6 +200,22 @@ merge_method        "squash", "merge" or "rebase"; nil uses the repository's.
 keymaps             Per screen (inbox, overview, diff, file): action name to
                     key, or false to remove. Example: >lua
                       keymaps = { diff = { reviewed = "v", next_hunk = "]h" } }
+<
+==============================================================================
+WORKING DIRECTORY                                      *nvim-review-directory*
+
+A pull request's tab has the worktree as its directory (|:tcd|), so that test
+runners and language servers see the pull request's code. Moving between that
+tab and another therefore changes Neovim's directory, and plugins that react
+to |DirChanged| run each time. Some scan the new directory: a test adapter
+searching for its project files in a home directory freezes the editor for
+minutes.
+
+While a pull request is open, a directory change that comes from switching
+tabs or windows into a directory outside any repository is therefore not
+announced. The directory still changes, and |:cd| is unaffected. To announce
+every change: >lua
+  quiet_directory_changes = false
 <
 ==============================================================================
 NOTIFICATIONS                                      *nvim-review-notifications*

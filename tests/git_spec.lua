@@ -135,3 +135,42 @@ describe("git", function()
     config.setup({})
   end)
 end)
+
+describe("directory changes", function()
+  it("are not announced when a tab switch lands outside any repository", function()
+    local session = require("nvim-review.session")
+    local start = vim.uv.cwd()
+    local project, plain = vim.fn.tempname(), vim.fn.tempname()
+    vim.fn.mkdir(project .. "/.git", "p")
+    vim.fn.mkdir(plain, "p")
+    local seen = {}
+    local id = vim.api.nvim_create_autocmd("DirChanged", {
+      callback = function() seen[#seen + 1] = vim.fs.basename(vim.uv.cwd()) end,
+    })
+    require("nvim-review.git").guard_directory_changes()
+    vim.cmd.cd(plain)
+    vim.cmd.tabnew()
+    vim.cmd.tcd(project)
+    seen = {}
+
+    -- No pull request open: nothing is held back.
+    vim.cmd.tabprevious()
+    vim.cmd.tabnext()
+    eq({ vim.fs.basename(plain), vim.fs.basename(project) }, seen)
+
+    session.sessions.fake = {}
+    seen = {}
+    vim.cmd.tabprevious()
+    eq(vim.uv.fs_realpath(plain), vim.uv.fs_realpath(vim.uv.cwd()), "the directory still changes")
+    vim.wait(20)
+    vim.cmd.tabnext()
+    eq({ vim.fs.basename(project) }, seen, "into the repository is announced, out of it is not")
+    vim.wait(20)
+    eq("", vim.o.eventignore)
+
+    session.sessions.fake = nil
+    vim.api.nvim_del_autocmd(id)
+    vim.cmd.tabclose()
+    vim.cmd.cd(start)
+  end)
+end)

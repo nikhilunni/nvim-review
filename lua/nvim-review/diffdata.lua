@@ -317,6 +317,7 @@ function M.worktree_async(s)
   if s:alive() and s.win and vim.api.nvim_win_is_valid(s.win) then
     -- Make the worktree the tab's directory so pickers and LSP roots resolve there.
     pcall(vim.api.nvim_win_call, s.win, function()
+      require("nvim-review.git").guard_directory_changes()
       vim.cmd.tcd(vim.fn.fnameescape(path))
     end)
   end
