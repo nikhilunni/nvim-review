@@ -8,6 +8,7 @@ CONTENTS                                                         *nvim-review*
   Screens ................. |nvim-review-screens|
   Keys .................... |nvim-review-keys|
   Options ................. |nvim-review-options|
+  Requests to GitHub ...... |nvim-review-requests|
   Highlights .............. |nvim-review-highlights|
   Troubleshooting ......... |nvim-review-troubleshooting|
 
@@ -144,6 +145,7 @@ Calling setup() is optional. >lua
     remote = "auto",
     clone_roots = { "~/Projects" },
     link_dependencies = { "node_modules" },
+    cache = { inbox = 120, stack = 300 },
     after_submit = "inbox",
     avatars = true,
     avatar_terminals = {},
@@ -166,6 +168,15 @@ clone_roots         Directories searched (two levels deep) for a local clone
                     when a pull request belongs to another repository.
 link_dependencies   Directory names symlinked from your clone into each
                     worktree so tools find installed dependencies.
+cache.inbox         Seconds the inbox lists are reused before GitHub is asked
+                    again. 0 turns it off. The last lists are also kept on
+                    disk (for a week at most) and shown on the next start
+                    while fresh ones load.
+cache.stack         Seconds the answer to "which pull requests are stacked on
+                    which" is reused. 0 turns it off.
+                    A pull request's own data is never reused, and R on any
+                    screen always asks GitHub again. See
+                    |nvim-review-requests|.
 after_submit        "inbox": submitting a review closes the pull request and
                     returns to the inbox. "stay": it stays open.
 avatars             Author pictures in comment boxes. Used in kitty and
@@ -182,6 +193,22 @@ keymaps             Per screen (inbox, overview, diff, file): action name to
                     key, or false to remove. Example: >lua
                       keymaps = { diff = { reviewed = "v", next_hunk = "]h" } }
 <
+==============================================================================
+REQUESTS TO GITHUB                                      *nvim-review-requests*
+
+GitHub allows 5,000 points an hour; `:checkhealth nvim-review` shows what is
+left. What the plugin asks for, and when:
+
+  Inbox           Four searches, about 12 points. Reused for `cache.inbox`
+                  seconds, also when switching scope or returning to it.
+  Opening a PR    Overview, threads, how far behind, the stack: about 4 to 7
+                  requests. The behind count is kept for good per pair of
+                  commits, and one stack lookup covers the whole stack.
+  A comment       The write itself, then the threads only.
+  Submitting      The write itself. The inbox moves the pull request without
+                  asking.
+  R               Always asks again.
+
 ==============================================================================
 HIGHLIGHTS                                            *nvim-review-highlights*
 

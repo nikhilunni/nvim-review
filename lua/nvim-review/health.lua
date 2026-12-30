@@ -45,6 +45,23 @@ function M.check()
     health.info("Neotest not found: test lists still work, but tests cannot be run from the diff")
   end
 
+  -- Asking for the rate limit is free.
+  local limit = vim.system({ "gh", "api", "rate_limit", "--jq",
+    '[.resources.graphql.remaining, .resources.graphql.limit, .resources.core.remaining, .resources.core.limit, .resources.graphql.reset] | @tsv' },
+    { text = true }):wait()
+  if limit.code == 0 then
+    local g, gl, c, cl, reset = limit.stdout:match("(%d+)\t(%d+)\t(%d+)\t(%d+)\t(%d+)")
+    if g then
+      local msg = ("GitHub rate limit: %s of %s GraphQL points and %s of %s REST requests left this hour (resets in %d min)"):format(
+        g, gl, c, cl, math.max(0, math.ceil((tonumber(reset) - os.time()) / 60)))
+      if tonumber(g) < tonumber(gl) / 10 then
+        health.warn(msg)
+      else
+        health.ok(msg)
+      end
+    end
+  end
+
   local on, why = require("nvim-review.ui.avatar_image").describe()
   if on then
     health.ok("Author pictures: on")

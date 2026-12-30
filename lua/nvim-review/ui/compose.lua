@@ -168,14 +168,18 @@ function M.open(s, opts)
   end
 end
 
---- Run a write, then reload the session. `what` names it in the error message.
-local function write(s, what, fn)
+--- Run a write, then reload what it can have changed. `what` names it in the
+--- error message. `scope` "threads" is for writes that only touch review
+--- threads; anything else reloads the pull request, and forgets what is
+--- remembered about its stack, since its state may have changed.
+local function write(s, what, fn, scope)
+  local opts = scope == "threads" and { only = "threads" } or { force = true }
   async.run(function()
     fn()
-    s:refresh()
+    s:refresh(opts)
   end, function(err)
     util.err(("Could not %s: %s"):format(what, err))
-    s:refresh()
+    s:refresh(opts)
   end)
 end
 M.write = write
@@ -265,7 +269,7 @@ function M.new_thread(s, target)
           mutations.add_thread_to_review(s, api_target, body)
           util.notify("Added to your pending review. Press S to submit it.")
         end
-      end)
+      end, "threads")
     end,
   })
 end
@@ -286,7 +290,7 @@ function M.reply(s, thread)
             and "You have a pending review, and GitHub only takes new comments into it. Added there; press S to submit."
             or "Reply added to your pending review. Press S to submit it.")
         end
-      end)
+      end, "threads")
     end,
   })
 end
@@ -301,7 +305,7 @@ function M.edit(s, comment)
       write(s, "save the comment", function()
         mutations.edit_comment(comment, body)
         util.notify("Comment saved.")
-      end)
+      end, "threads")
     end,
   })
 end

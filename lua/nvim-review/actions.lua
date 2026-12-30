@@ -16,8 +16,8 @@ local function compose()
   return require("nvim-review.ui.compose")
 end
 
-local function write(s, what, fn)
-  compose().write(s, what, fn)
+local function write(s, what, fn, scope)
+  compose().write(s, what, fn, scope)
 end
 
 local function loaded(s)
@@ -50,7 +50,7 @@ function M.toggle_resolved(s, thread)
   s:redraw()
   write(s, want and "resolve the thread" or "unresolve the thread", function()
     mutations.set_resolved(thread, want)
-  end)
+  end, "threads")
 end
 
 local function own_comment(s, thread, comment)
@@ -85,7 +85,7 @@ function M.delete_comment(s, thread, comment)
     write(s, "delete the comment", function()
       mutations.delete_comment(mine)
       util.notify("Comment deleted.")
-    end)
+    end, "threads")
   end)
 end
 
@@ -108,7 +108,7 @@ function M.react(s, thread, comment)
     if choice then
       write(s, "update the reaction", function()
         mutations.set_reaction(comment.id, choice[1], not mine[choice[1]])
-      end)
+      end, "threads")
     end
   end)
 end
@@ -177,6 +177,7 @@ local function do_submit(s, event, body)
       mutations.submit_review(s, event, body)
       s.pending_review = nil
       done()
+      require("nvim-review.ui.inbox").note_review(s.pr, event, s.viewer)
     end)
     return
   end
@@ -186,8 +187,9 @@ local function do_submit(s, event, body)
     s.pending_review = nil
     done()
     s:close()
+    -- The inbox moves the pull request itself; no need to ask GitHub again.
+    require("nvim-review.ui.inbox").note_review(s.pr, event, s.viewer)
     require("nvim-review.ui.inbox").open()
-    require("nvim-review.ui.inbox").refresh()
   end, function(err)
     util.err(("Could not submit the review: %s"):format(err))
     s:refresh()

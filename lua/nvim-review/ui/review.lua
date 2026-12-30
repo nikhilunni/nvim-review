@@ -996,7 +996,7 @@ local function actions(s)
         util.open_url(s.pr.url .. "/files")
       end
     end, "Open on GitHub", group = "View" },
-    { "refresh", "R", function() s:refresh({ diff = true }) end, "Refresh", group = "View" },
+    { "refresh", "R", function() s:refresh({ diff = true, force = true }) end, "Ask GitHub again", group = "View" },
     { "close", "q", function() s:close() end, "Close this pull request", group = "View" },
   }
 end

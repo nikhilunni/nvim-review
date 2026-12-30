@@ -1,5 +1,6 @@
 -- The inbox: pull requests waiting on you, and your own.
 local async = require("nvim-review.async")
+local cache = require("nvim-review.cache")
 local classify = require("nvim-review.classify")
 local config = require("nvim-review.config")
 local gh = require("nvim-review.gh.client")
@@ -339,7 +340,10 @@ local function render()
     end
     vim.wo[win][0].winbar = ("%%#NvimReviewTitle# Reviews %%*  %s%%=%s%%#NvimReviewDim#%s %%*"):format(
       table.concat(tabs, " "),
-      state.loading and "%#NvimReviewWarn#refreshing…  " or "",
+      state.loading and "%#NvimReviewWarn#refreshing…  "
+        or (state.as_of and os.time() - state.as_of >= 60)
+          and ("%%#NvimReviewDim#as of %s ago (R)  "):format(util.ago(os.date("!%Y-%m-%dT%H:%M:%SZ", state.as_of)))
+        or "",
       view.esc(scope)
     )
     -- Keep the cursor on the same pull request across redraws.
@@ -367,10 +371,14 @@ local function render()
 end
 M.render = render
 
-local function search_strings()
+---@param repo? table|false  defaults to the scope on screen; false means all repositories
+local function search_strings(repo)
+  if repo == nil then
+    repo = state.repo
+  end
   local base = "is:pr is:open archived:false"
-  if state.repo then
-    base = base .. (" repo:%s/%s"):format(state.repo.owner, state.repo.name)
+  if repo then
+    base = base .. (" repo:%s/%s"):format(repo.owner, repo.name)
   end
   return {
     direct = base .. " user-review-requested:@me",
@@ -381,15 +389,61 @@ local function search_strings()
   }
 end
 
-function M.refresh()
+local SECTIONS = { "direct", "team", "reviewed", "mine" }
+
+local function cache_key(query, n)
+  return table.concat({ config.options.github_host or "github.com", query, tostring(n) }, "\n")
+end
+
+--- Load the inbox lists. Each list is one search; a list fetched within the
+--- last `cache.inbox` seconds is reused. `opts.force` (the R key) asks GitHub
+--- for all of them.
+---@param opts? { force?: boolean }
+function M.refresh(opts)
   if state.loading then
     return
   end
+  local force = opts and opts.force
+  local strings = search_strings()
+  local fresh, oldest, missing = {}, 0, {}
+  for _, key in ipairs(SECTIONS) do
+    local id = cache_key(strings[key], strings.n)
+    local value, age = nil, nil
+    if not force then
+      value, age = cache.get("inbox", id)
+    end
+    if value then
+      fresh[key] = value
+      oldest = math.max(oldest, age)
+    else
+      missing[#missing + 1] = key
+    end
+  end
+  if #missing == 0 then
+    state.data, state.error, state.partial = fresh, nil, nil
+    state.as_of = os.time() - oldest
+    render()
+    return
+  end
+
+  -- Nothing on screen yet: show what the last session saw while this loads.
+  if not state.data then
+    local placeholder, age = {}, 0
+    for _, key in ipairs(SECTIONS) do
+      local value, at = cache.load("inbox", cache_key(strings[key], strings.n))
+      placeholder[key] = fresh[key] or value
+      age = math.max(age, at or 0)
+    end
+    if next(placeholder) then
+      state.data, state.as_of = placeholder, os.time() - age
+    end
+  end
+
   state.loading = true
   render()
-  local strings = search_strings()
-  local fresh, left, failed = {}, 4, nil
-  for _, key in ipairs({ "direct", "team", "reviewed", "mine" }) do
+  local left, failed = #missing, nil
+  for _, key in ipairs(missing) do
+    local id = cache_key(strings[key], strings.n)
     local function done()
       left = left - 1
       if left > 0 then
@@ -404,6 +458,7 @@ function M.refresh()
           state.error = failed
         else
           state.data, state.error = fresh, nil
+          state.as_of = os.time() - oldest
         end
       end
       render()
@@ -414,6 +469,8 @@ function M.refresh()
       fresh[key] = vim.tbl_filter(function(pr)
         return pr.number ~= nil
       end, data.search.nodes or {})
+      cache.put("inbox", id, fresh[key])
+      cache.save("inbox", id, fresh[key])
       done()
     end, function(err)
       failed = failed or err
@@ -421,6 +478,70 @@ function M.refresh()
       done()
     end)
   end
+end
+
+--- You just reviewed a pull request. Move it in the lists already held
+--- instead of asking GitHub for all of them again: it leaves the review
+--- requests and joins the ones you have reviewed. (GitHub's search takes a few
+--- seconds to notice, so asking straight away would often be wrong anyway.)
+---@param pr table   the pull request as the session knows it
+---@param event string  "APPROVE" | "REQUEST_CHANGES" | "COMMENT"
+function M.note_review(pr, event, viewer)
+  local states = { APPROVE = "APPROVED", REQUEST_CHANGES = "CHANGES_REQUESTED", COMMENT = "COMMENTED" }
+  local review = { state = states[event] or "COMMENTED", submittedAt = os.date("!%Y-%m-%dT%H:%M:%SZ"), commit = { oid = pr.headRefOid } }
+  local repo = pr.repository and pr.repository.nameWithOwner
+  local function same(other)
+    return other.number == pr.number and other.repository and other.repository.nameWithOwner == repo
+  end
+  local own = pr.author and viewer and pr.author.login == viewer.login
+  local seen = {}
+  local function patch(list, section)
+    if seen[list] then
+      return
+    end
+    seen[list] = true
+    local found
+    for i = #list, 1, -1 do
+      if same(list[i]) then
+        found = list[i]
+        found.viewerLatestReview = review
+        found.isReadByViewer = true
+        if section == "direct" or section == "team" then
+          table.remove(list, i)
+        end
+      end
+    end
+    return found
+  end
+  -- Every scope held in memory, not only the one on screen.
+  for _, scope in ipairs({ state.repo or false, state.home or false, false }) do
+    local strings = search_strings(scope)
+    local moved
+    for _, key in ipairs(SECTIONS) do
+      local list = cache.peek("inbox", cache_key(strings[key], strings.n))
+      if list then
+        moved = patch(list, key) or moved
+      end
+    end
+    local reviewed = cache.peek("inbox", cache_key(strings.reviewed, strings.n))
+    if moved and reviewed and not own then
+      local present = false
+      for _, other in ipairs(reviewed) do
+        present = present or same(other)
+      end
+      if not present then
+        table.insert(reviewed, 1, moved)
+      end
+    end
+  end
+  if state.data then
+    for _, key in ipairs(SECTIONS) do
+      if state.data[key] then
+        patch(state.data[key], key)
+      end
+    end
+  end
+  render()
 end
 
 local function current()
@@ -616,7 +737,7 @@ local function actions()
       render()
     end, "Show or hide snoozed", group = "List" },
     { "scope", "a", toggle_scope, "Switch between this repository and all", group = "List" },
-    { "refresh", "R", function() M.refresh() end, "Refresh", group = "List" },
+    { "refresh", "R", function() M.refresh({ force = true }) end, "Ask GitHub again", group = "List" },
     { "close", "q", function() M.close() end, "Close", group = "List" },
   }
 end

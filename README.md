@@ -159,6 +159,7 @@ require("nvim-review").setup({
   remote = "auto",         -- "auto" prefers `upstream` over `origin`
   clone_roots = { "~/Projects" },
   link_dependencies = { "node_modules" }, -- symlinked from your clone into worktrees
+  cache = { inbox = 120, stack = 300 },  -- seconds to reuse an answer from GitHub; 0 = off
   after_submit = "inbox",  -- or "stay": keep the pull request open after submitting a review
   avatars = true,          -- false: always initials
   avatar_terminals = {},   -- extra $TERM_PROGRAM values that can draw inline images
@@ -176,6 +177,22 @@ require("nvim-review").setup({
 `keymaps` has one table per screen (`inbox`, `overview`, `diff`, `file`). Map an action name
 to a key, or to `false` to remove it. Action names are the first column of each screen's
 table in the source (`lua/nvim-review/ui/*.lua`).
+
+## Requests to GitHub
+
+The plugin is careful with your API rate limit (5,000 points an hour). `:checkhealth nvim-review`
+shows what is left.
+
+| What | Remembered for | Why |
+|---|---|---|
+| Inbox lists | 2 minutes (`cache.inbox`) | They are four searches, the most expensive thing the plugin does. Switching scope or coming back to the inbox reuses them. The last lists are also kept on disk and shown at once on the next start while fresh ones load. |
+| Stack membership | 5 minutes (`cache.stack`) | Which branch sits on which rarely changes. One lookup covers every pull request in the stack. |
+| Commits behind base | For good | The answer for a pair of commits cannot change. |
+| A pull request's description, checks and threads | Not at all | This is what you are reviewing. |
+
+After you comment, reply, edit, resolve or react, only the threads are loaded again. After you
+submit a review, the inbox moves the pull request itself and asks GitHub nothing. `R` on any
+screen always asks GitHub again.
 
 ## Notes
 

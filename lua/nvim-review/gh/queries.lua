@@ -46,7 +46,7 @@ query($owner: String!, $name: String!, $number: Int!) {
       viewerCanUpdateBranch viewerCanEnableAutoMerge viewerCanDisableAutoMerge viewerCanMergeAsAdmin
       autoMergeRequest { enabledAt mergeMethod enabledBy { login } }
       mergeQueueEntry { position state }
-      baseRef { name }
+      baseRef { name target { oid } }
       closingIssuesReferences(first: 10) { nodes { number title url } }
       pendingReviews: reviews(first: 5, states: [PENDING]) { nodes { id author { login } body comments { totalCount } } }
       checks: commits(last: 1) { nodes { commit { oid statusCheckRollup { state contexts(first: 100) { nodes {

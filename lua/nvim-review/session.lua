@@ -1,5 +1,7 @@
 -- One open pull request: its data, its tabpage and its two screens.
 local async = require("nvim-review.async")
+local cache = require("nvim-review.cache")
+local config = require("nvim-review.config")
 local gh = require("nvim-review.gh.client")
 local model = require("nvim-review.model")
 local queries = require("nvim-review.gh.queries")
@@ -86,27 +88,71 @@ function Session:fetch()
   end
   self.loaded = true
   self.error = nil
-  -- How far the branch is behind its base. GitHub's own "can update" flag is
-  -- only reliable in repositories that require up-to-date branches, so count.
+  self:load_behind()
+end
+
+--- How far the branch is behind its base. GitHub's own "can update" flag is
+--- only reliable in repositories that require up-to-date branches, so count.
+--- The answer for a given pair of commits never changes, so each pair is
+--- asked about once.
+function Session:load_behind()
   self.behind = nil
-  if self.pr.state == "OPEN" and self.pr.baseRefName and self.pr.headRefOid then
-    -- By branch name: the base commit GitHub reports for a pull request can lag behind the branch.
-    local ok, cmp = pcall(gh.rest, "GET", ("repos/%s/%s/compare/%s...%s"):format(
-      self.owner, self.name, self.pr.baseRefName, self.pr.headRefOid), nil, { "--jq", "{behind_by}" })
-    if ok and type(cmp) == "table" then
-      self.behind = cmp.behind_by
-    end
+  local pr = self.pr
+  local tip = pr.baseRef and pr.baseRef.target and pr.baseRef.target.oid
+  if pr.state ~= "OPEN" or not tip or not pr.headRefOid then
+    return
+  end
+  local key = table.concat({ config.options.github_host or "github.com", self.owner, self.name, tip, pr.headRefOid }, "/")
+  local known = cache.get("behind", key)
+  if known then
+    self.behind = known
+    return
+  end
+  local ok, cmp = pcall(gh.rest, "GET", ("repos/%s/%s/compare/%s...%s"):format(self.owner, self.name, tip, pr.headRefOid),
+    nil, { "--jq", "{behind_by}" })
+  if ok and type(cmp) == "table" and cmp.behind_by then
+    self.behind = cmp.behind_by
+    cache.put("behind", key, cmp.behind_by)
   end
 end
 
+--- Only the review threads: all that a comment, reply, edit, resolve or
+--- reaction can change.
+function Session:fetch_threads()
+  self.threads = gh.paginate(queries.threads, self:vars(), function(d)
+    return d.repository and d.repository.pullRequest and d.repository.pullRequest.reviewThreads
+  end) or {}
+end
+
 --- Reload from GitHub and redraw. Safe to call from anywhere.
+---@param opts? { diff?: boolean, only?: "threads", force?: boolean }
+---   only = "threads": reload just the review threads
+---   force: also ask again for what is normally reused (the stack)
 function Session:refresh(opts)
   if self.loading then
-    self.reload_again = true
+    -- Whatever is asked for while a reload runs, the next one covers it all.
+    self.reload_again = (opts and opts.only == "threads" and self.reload_again ~= "all") and "threads" or "all"
+    self.reload_force = self.reload_force or (opts and opts.force)
     return
   end
   self.loading = true
   self:redraw()
+  if opts and opts.only == "threads" and self.loaded then
+    async.run(function()
+      self:fetch_threads()
+      self.loading = false
+      self:redraw()
+      self:refresh_again()
+    end, function(err)
+      self.loading = false
+      self:redraw()
+      util.err(err)
+    end)
+    return
+  end
+  if opts and opts.force then
+    cache.drop("stack", self:stack_prefix())
+  end
   async.run(function()
     local old_head = self.pr and self.pr.headRefOid
     self:fetch()
@@ -119,16 +165,26 @@ function Session:refresh(opts)
     end
     self:redraw()
     self:load_stack()
-    if self.reload_again then
-      self.reload_again = nil
-      self:refresh(opts)
-    end
+    self:refresh_again()
   end, function(err)
     self.loading = false
     self.error = err
     self:redraw()
     util.err(err)
   end)
+end
+
+function Session:refresh_again()
+  local again, force = self.reload_again, self.reload_force
+  self.reload_again, self.reload_force = nil, nil
+  if again then
+    self:refresh({ only = again == "threads" and "threads" or nil, force = force })
+  end
+end
+
+--- Stack answers are remembered per repository.
+function Session:stack_prefix()
+  return table.concat({ config.options.github_host or "github.com", self.owner, self.name }, "/") .. "#"
 end
 
 --- Find the pull requests stacked under and on top of this one. Runs after
@@ -138,9 +194,30 @@ function Session:load_stack()
     self.stack, self.stack_loaded = nil, true
     return
   end
+  -- Which branches sit on which changes rarely, so the answer is reused for a
+  -- while. The key holds this pull request's own branches: retarget or rename
+  -- one and the old answer is no longer found.
+  local key = self:stack_prefix() .. table.concat({ self.number, self.pr.baseRefName, self.pr.headRefName or "" }, "|")
+  local known = cache.get("stack", key)
+  if known then
+    self.stack, self.stack_loaded = known.stack or nil, true
+    self:redraw()
+    return
+  end
   async.run(function()
     self.stack = require("nvim-review.stack").load(self)
     self.stack_loaded = true
+    cache.put("stack", key, { stack = self.stack or false })
+    -- One walk answers the question for every pull request in the stack, so
+    -- stepping through it with ]s and [s asks nothing more.
+    if self.stack then
+      for i, item in ipairs(self.stack.items) do
+        if i ~= self.stack.index then
+          local theirs = self:stack_prefix() .. table.concat({ item.number, item.baseRefName, item.headRefName or "" }, "|")
+          cache.put("stack", theirs, { stack = vim.tbl_extend("force", {}, self.stack, { index = i }) })
+        end
+      end
+    end
     self:redraw()
   end, function()
     self.stack_loaded = true

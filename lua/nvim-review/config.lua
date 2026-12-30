@@ -22,6 +22,12 @@ M.defaults = {
   -- language servers and test runners find installed dependencies there.
   -- Set to {} to keep worktrees untouched.
   link_dependencies = { "node_modules" },
+  -- Seconds to reuse an answer from GitHub before asking again; 0 turns one
+  -- off. R on any screen always asks again.
+  cache = {
+    inbox = 120, -- the inbox lists
+    stack = 300, -- which pull requests are stacked on which
+  },
   -- After submitting a review: "inbox" closes the pull request and returns
   -- to the inbox, "stay" keeps it open.
   after_submit = "inbox",

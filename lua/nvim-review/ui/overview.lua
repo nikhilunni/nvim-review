@@ -446,7 +446,7 @@ local function actions(s)
       local rows = s.screens.overview.rows
       view.jump(rows, vim.api.nvim_buf_line_count(0), -1, function(d) return d and d.section end)
     end, "Previous section", group = "View" },
-    { "refresh", "R", function() s:refresh({ diff = true }) end, "Refresh", group = "View" },
+    { "refresh", "R", function() s:refresh({ diff = true, force = true }) end, "Ask GitHub again", group = "View" },
     { "close", "q", function() s:close() end, "Close this pull request", group = "View" },
     { "approve", "A", act("approve"), "Approve", group = "Review" },
     { "submit", "S", act("submit"), "Submit your review…", group = "Review" },
