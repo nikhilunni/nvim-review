@@ -13,3 +13,4 @@ describe("stack", function()
     assert(stack.pop(s) == 1)
   end)
 end)
+-- scratch
