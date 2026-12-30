@@ -1,0 +1,417 @@
+-- The pull request overview: status, reviewers, checks, description, activity.
+local avatar = require("nvim-review.ui.avatar")
+local highlight = require("nvim-review.ui.highlight")
+local model = require("nvim-review.model")
+local util = require("nvim-review.util")
+local view = require("nvim-review.ui.view")
+local Doc = require("nvim-review.ui.doc")
+
+local M = {}
+
+local LABEL_W = 14
+
+--- Winbar shared by the overview and the diff.
+function M.winbar(s, active)
+  local pr = s.pr
+  local function tab(name, label)
+    local hl = name == active and "%#NvimReviewTabActive#" or "%#NvimReviewTabInactive#"
+    return ("%s %s %%*"):format(hl, view.esc(label))
+  end
+  local files = pr.changedFiles and (" (" .. pr.changedFiles .. " files)") or ""
+  local busy = (s.loading or s.diff_loading) and "%#NvimReviewWarn#loading…  %*" or ""
+  return ("%%#NvimReviewNumber# #%d %%#NvimReviewTitle# %s%%*%%=%s%s %s "):format(
+    s.number,
+    view.esc(pr.title or ""),
+    busy,
+    tab("overview", "Overview"),
+    tab("diff", "Diff" .. files)
+  )
+end
+
+local function rule(doc, width)
+  doc:add({ { string.rep("─", width), "NvimReviewBorder" } })
+end
+
+local function label(text)
+  return { " " .. util.pad(text, LABEL_W), "NvimReviewDim" }
+end
+
+--- Lay `items` (each a list of chunks) out in rows no wider than `width`.
+local function flow(doc, first_label, items, width, data)
+  local line, used = { label(first_label) }, LABEL_W + 1
+  local any = false
+  for _, item in ipairs(items) do
+    local w = 0
+    for _, chunk in ipairs(item) do
+      w = w + util.width(chunk[1])
+    end
+    if any and used + w + 3 > width then
+      doc:add(line, data)
+      line, used = { label("") }, LABEL_W + 1
+    end
+    vim.list_extend(line, item)
+    line[#line + 1] = { "   " }
+    used = used + w + 3
+    any = true
+  end
+  doc:add(line, data)
+end
+
+local function add_markdown(doc, text, width, indent)
+  local lines = util.wrap(text, width - #indent - 1)
+  local captures = highlight.captures(table.concat(lines, "\n"), "markdown")
+  for i, line in ipairs(lines) do
+    local marks = {}
+    for _, c in ipairs(captures[i - 1] or {}) do
+      marks[#marks + 1] = { c[1] + #indent, c[2] == -1 and -1 or c[2] + #indent, c[3] }
+    end
+    doc:add({ { indent .. line } }, nil, { marks = marks })
+  end
+end
+
+local event_text = {
+  ReadyForReviewEvent = "marked this ready for review",
+  ConvertToDraftEvent = "converted this to a draft",
+  MergedEvent = "merged this",
+  ClosedEvent = "closed this",
+  ReopenedEvent = "reopened this",
+  AutoMergeEnabledEvent = "enabled auto-merge",
+  AddedToMergeQueueEvent = "added this to the merge queue",
+  RemovedFromMergeQueueEvent = "removed this from the merge queue",
+  ReviewDismissedEvent = "dismissed a review",
+}
+
+local review_text = {
+  APPROVED = { "approved", "NvimReviewOk" },
+  CHANGES_REQUESTED = { "requested changes", "NvimReviewErr" },
+  COMMENTED = { "reviewed", "NvimReviewInfo" },
+  DISMISSED = { "review dismissed", "NvimReviewDim" },
+}
+
+local function activity(doc, s, width)
+  local items = s.pr.timelineItems and s.pr.timelineItems.nodes or {}
+  local function head(actor, chunks, when)
+    local line = { { " " } }
+    vim.list_extend(line, avatar.chunks(actor))
+    line[#line + 1] = { " " .. (actor and actor.login or "ghost"), "NvimReviewAuthor" }
+    local used = 2 + avatar.width() + util.width(actor and actor.login or "ghost")
+    for _, chunk in ipairs(chunks) do
+      local room = width - used - 6
+      local text = util.trunc(chunk[1], math.max(room, 1))
+      line[#line + 1] = { text, chunk[2] }
+      used = used + util.width(text)
+    end
+    local age = util.ago(when)
+    line[#line + 1] = { string.rep(" ", math.max(1, width - used - util.width(age) - 1)) }
+    line[#line + 1] = { age, "NvimReviewDim" }
+    return line
+  end
+  local function body(text, data, limit)
+    if not text or vim.trim(text) == "" then
+      return
+    end
+    text = text:gsub("<!%-%-.-%-%->", ""):gsub("\r", "")
+    if vim.trim(text) == "" then
+      return
+    end
+    local lines = util.wrap(vim.trim(text), width - avatar.width() - 6)
+    local shown = math.min(#lines, limit or 12)
+    for i = 1, shown do
+      doc:add({ { string.rep(" ", avatar.width() + 2) .. lines[i] } }, data)
+    end
+    if #lines > shown then
+      doc:add({ { string.rep(" ", avatar.width() + 2) .. "… " .. (#lines - shown) .. " more lines", "NvimReviewDim" } }, data)
+    end
+  end
+
+  local i = 1
+  local shown = 0
+  while i <= #items do
+    local item = items[i]
+    local kind = item.__typename
+    if kind == "PullRequestCommit" then
+      local j, first = i, item.commit
+      while items[j + 1] and items[j + 1].__typename == "PullRequestCommit" do
+        j = j + 1
+      end
+      local count = j - i + 1
+      local author = first.author and (first.author.user or { login = first.author.name }) or nil
+      doc:add(head(author, {
+        { count == 1 and " pushed 1 commit" or (" pushed " .. count .. " commits") },
+      }, items[j].commit.committedDate))
+      for k = i, j do
+        if count <= 4 or k > j - 3 then
+          local c = items[k].commit
+          doc:add({
+            { string.rep(" ", avatar.width() + 2) .. c.abbreviatedOid .. " ", "NvimReviewNumber" },
+            { util.trunc(c.messageHeadline or "", width - avatar.width() - 12), "NvimReviewDim" },
+          })
+        elseif k == i then
+          doc:add({ { string.rep(" ", avatar.width() + 2) .. "… " .. (count - 3) .. " earlier", "NvimReviewDim" } })
+        end
+      end
+      i = j
+      shown = shown + 1
+    elseif kind == "PullRequestReview" then
+      local text = review_text[item.state]
+      if text then
+        local n = item.comments and item.comments.totalCount or 0
+        doc:add(head(item.author, {
+          { " " .. text[1], text[2] },
+          { n > 0 and (" · " .. n .. " inline comment" .. (n == 1 and "" or "s")) or "", "NvimReviewDim" },
+        }, item.submittedAt))
+        body(item.body)
+        shown = shown + 1
+      end
+    elseif kind == "IssueComment" then
+      doc:add(head(item.author, { { " commented", "NvimReviewDim" } }, item.createdAt), { url = item.url })
+      local bot = item.author and (item.author.__typename == "Bot" or item.author.login:find("%[bot%]$"))
+      body(item.body, { url = item.url }, bot and 3 or 12)
+      shown = shown + 1
+    elseif kind == "HeadRefForcePushedEvent" then
+      local before = item.beforeCommit and item.beforeCommit.abbreviatedOid or "?"
+      local after = item.afterCommit and item.afterCommit.abbreviatedOid or "?"
+      doc:add(head(item.actor, { { " force-pushed " .. before .. " → " .. after } }, item.createdAt))
+      shown = shown + 1
+    elseif kind == "ReviewRequestedEvent" then
+      local who = item.requestedReviewer
+      local name = who and (who.login or (who.slug and "@" .. who.slug)) or "someone"
+      doc:add(head(item.actor, { { " requested a review from " .. name } }, item.createdAt))
+      shown = shown + 1
+    elseif event_text[kind] then
+      doc:add(head(item.actor, { { " " .. event_text[kind] } }, item.createdAt))
+      shown = shown + 1
+    end
+    i = i + 1
+  end
+  if shown == 0 then
+    doc:add({ { " Nothing yet.", "NvimReviewDim" } })
+  end
+end
+
+function M.render(s)
+  local screen = s.screens.overview
+  if not screen or not vim.api.nvim_buf_is_valid(screen.buf) then
+    return
+  end
+  local buf = screen.buf
+  local win = vim.fn.bufwinid(buf)
+  local width = win ~= -1 and vim.api.nvim_win_get_width(win) or vim.o.columns
+  local pr = s.pr
+  local doc = Doc.new()
+  local keep = win ~= -1 and vim.api.nvim_win_get_cursor(win) or nil
+
+  -- Who wants to merge what, and where it stands.
+  local state, state_hl, decision, decision_hl = model.status(pr)
+  local line = { { " " } }
+  if pr.author then
+    line[#line + 1] = { pr.author.login, "NvimReviewAuthor" }
+    if pr.baseRefName then
+      local commits = pr.commits and pr.commits.totalCount
+      line[#line + 1] = { (" wants to merge %s into "):format(commits and (commits .. " commit" .. (commits == 1 and "" or "s")) or "changes") }
+      line[#line + 1] = { pr.baseRefName, "NvimReviewLabel" }
+      line[#line + 1] = { " from " }
+      line[#line + 1] = { pr.headRefName or "?", "NvimReviewLabel" }
+    end
+  end
+  local used = 0
+  for _, chunk in ipairs(line) do
+    used = used + util.width(chunk[1])
+  end
+  local right = state .. (decision and (" · " .. decision) or "")
+  line[#line + 1] = { string.rep(" ", math.max(2, width - used - util.width(right) - 1)) }
+  line[#line + 1] = { state, state_hl }
+  if decision then
+    line[#line + 1] = { " · ", "NvimReviewDim" }
+    line[#line + 1] = { decision, decision_hl }
+  end
+  doc:add(line)
+  doc:add({
+    { " " .. (pr.repository and pr.repository.nameWithOwner or (s.owner .. "/" .. s.name)), "NvimReviewRepo" },
+    { pr.additions and ("   +" .. pr.additions) or "", "NvimReviewAdd" },
+    { pr.deletions and (" −" .. pr.deletions) or "", "NvimReviewDel" },
+    { pr.createdAt and ("   opened " .. util.ago(pr.createdAt) .. " ago") or "", "NvimReviewDim" },
+  })
+  rule(doc, width)
+
+  if s.error and not s.loaded then
+    for _, l in ipairs(util.wrap(s.error, width - 4)) do
+      doc:add({ { " " .. l, "NvimReviewErr" } })
+    end
+    doc:add({ { " Press R to try again.", "NvimReviewDim" } })
+  elseif not s.loaded then
+    doc:add({ { " Loading…", "NvimReviewDim" } })
+  else
+    -- Reviewers
+    local reviewers = {}
+    for _, r in ipairs(model.reviewers(pr)) do
+      local icon, hl = model.reviewer_icon(r.state)
+      local item = {}
+      if r.login then
+        vim.list_extend(item, avatar.chunks({ login = r.login, avatarUrl = r.avatar }))
+        item[#item + 1] = { " " }
+      end
+      local name = r.login == s.viewer.login and "you" or r.name
+      item[#item + 1] = { name, "NvimReviewAuthor" }
+      item[#item + 1] = { " " .. icon .. " " .. (r.state == "changes" and "changes requested" or r.state), hl }
+      reviewers[#reviewers + 1] = item
+    end
+    if #reviewers == 0 then
+      reviewers = { { { "none", "NvimReviewDim" } } }
+    end
+    flow(doc, "Reviewers", reviewers, width, { section = "reviewers" })
+
+    -- Checks
+    local checks = model.checks(pr)
+    s.checks = checks
+    if #checks > 0 then
+      local passed, total, items = 0, 0, {}
+      for _, c in ipairs(checks) do
+        if c.state ~= "skip" then
+          total = total + 1
+          if c.state == "ok" then
+            passed = passed + 1
+          end
+        end
+      end
+      local limit = 0
+      for _, c in ipairs(checks) do
+        if c.state ~= "skip" and (c.state ~= "ok" or limit < 12) then
+          local icon, hl = model.check_icon(c.state)
+          items[#items + 1] = { { icon .. " ", hl }, { util.trunc(c.name, 32), c.state == "ok" and "NvimReviewDim" or hl } }
+          limit = limit + 1
+        end
+      end
+      if total > #items then
+        items[#items + 1] = { { ("+ %d more passing"):format(total - #items), "NvimReviewDim" } }
+      end
+      if #items == 0 then
+        items = { { { "all skipped", "NvimReviewDim" } } }
+      end
+      flow(doc, ("Checks %d/%d"):format(passed, total), items, width, { section = "checks" })
+    else
+      doc:add({ label("Checks"), { "none", "NvimReviewDim" } }, { section = "checks" })
+    end
+
+    local branch, branch_hl = model.branch_summary(pr)
+    if branch then
+      if s.diff and s.diff.behind and s.diff.behind > 0 then
+        branch = ("%d commit%s behind %s"):format(s.diff.behind, s.diff.behind == 1 and "" or "s", pr.baseRefName)
+          .. (pr.mergeable == "CONFLICTING" and " · conflicts" or " · no conflicts")
+      end
+      doc:add({ label("Branch"), { branch, branch_hl } })
+    end
+    local merge, merge_hl = model.merge_summary(pr, checks)
+    doc:add({ label("Merge"), { merge, merge_hl } })
+
+    local labels = {}
+    for _, l in ipairs(pr.labels and pr.labels.nodes or {}) do
+      labels[#labels + 1] = { { l.name, "NvimReviewLabel" } }
+    end
+    if #labels > 0 then
+      flow(doc, "Labels", labels, width)
+    end
+    local issues = {}
+    for _, issue in ipairs(pr.closingIssuesReferences and pr.closingIssuesReferences.nodes or {}) do
+      issues[#issues + 1] = { { "#" .. issue.number .. " ", "NvimReviewNumber" }, { util.trunc(issue.title, 50) } }
+    end
+    if #issues > 0 then
+      flow(doc, "Issues", issues, width)
+    end
+    local open, pending = s:thread_counts()
+    if open + pending > 0 then
+      local parts = {}
+      if open > 0 then
+        parts[#parts + 1] = { { open .. " open thread" .. (open == 1 and "" or "s"), "NvimReviewInfo" } }
+      end
+      if pending > 0 then
+        parts[#parts + 1] = { { pending .. " pending comment" .. (pending == 1 and "" or "s") .. " (S to submit)", "NvimReviewPending" } }
+      end
+      flow(doc, "Review", parts, width)
+    end
+    rule(doc, width)
+
+    -- Description
+    doc:add({ { " Description", "NvimReviewSection" } }, { section = "description" })
+    if pr.body and vim.trim(pr.body) ~= "" then
+      add_markdown(doc, (pr.body:gsub("\r", "")), math.min(width, 110), " ")
+    else
+      doc:add({ { " No description.", "NvimReviewDim" } })
+    end
+    rule(doc, width)
+
+    doc:add({ { " Activity", "NvimReviewSection" } }, { section = "activity" })
+    activity(doc, s, width)
+  end
+
+  doc:render(buf, view.ns)
+  screen.rows = doc.data
+  if win ~= -1 then
+    vim.wo[win][0].winbar = M.winbar(s, "overview")
+    if keep then
+      pcall(vim.api.nvim_win_set_cursor, win, { math.min(keep[1], doc:count()), keep[2] })
+    end
+  end
+end
+
+local function actions(s)
+  local act = function(name)
+    return function()
+      require("nvim-review.actions")[name](s)
+    end
+  end
+  return {
+    { "diff", { "d", "<Tab>" }, function() s:show("diff") end, "Open the diff", group = "View" },
+    { "browser", "gx", function()
+      local data = s.screens.overview.rows[view.row()]
+      util.open_url(data and data.url or s.pr.url)
+    end, "Open on GitHub", group = "View" },
+    { "next_section", "]]", function()
+      local rows = s.screens.overview.rows
+      view.jump(rows, vim.api.nvim_buf_line_count(0), 1, function(d) return d and d.section end)
+    end, "Next section", group = "View" },
+    { "prev_section", "[[", function()
+      local rows = s.screens.overview.rows
+      view.jump(rows, vim.api.nvim_buf_line_count(0), -1, function(d) return d and d.section end)
+    end, "Previous section", group = "View" },
+    { "refresh", "R", function() s:refresh({ diff = true }) end, "Refresh", group = "View" },
+    { "close", "q", function() s:close() end, "Close this pull request", group = "View" },
+    { "approve", "A", act("approve"), "Approve", group = "Review" },
+    { "submit", "S", act("submit"), "Submit your review…", group = "Review" },
+    { "comment", "C", act("comment"), "Comment on the pull request", group = "Review" },
+    { "reviewers", "r", act("reviewers"), "Request or re-request reviewers", group = "Review" },
+    { "merge", "M", act("merge"), "Merge, auto-merge or merge queue…", group = "Pull request" },
+    { "update_branch", "U", act("update_branch"), "Update the branch from its base", group = "Pull request" },
+    { "checks", "c", act("checks"), "List checks (rerun failed ones)", group = "Pull request" },
+    { "draft", "D", act("toggle_draft"), "Switch between draft and ready", group = "Pull request" },
+    { "close_pr", "X", act("close_pr"), "Close or reopen the pull request", group = "Pull request" },
+  }
+end
+
+function M.attach(s)
+  local screen = s.screens.overview
+  if not screen or not vim.api.nvim_buf_is_valid(screen.buf) then
+    screen = {
+      buf = view.buffer(("review://%s/overview"):format(s.key), "nvim-review-overview"),
+      render = M.render,
+      rows = {},
+    }
+    s.screens.overview = screen
+    view.map(screen.buf, "overview", actions(s))
+    vim.api.nvim_create_autocmd("WinResized", {
+      buffer = screen.buf,
+      callback = function()
+        M.render(s)
+      end,
+    })
+  end
+  view.show(s.win, screen.buf, {
+    statusline = view.hints({
+      { "d", "diff" }, { "A", "approve" }, { "S", "submit review" }, { "C", "comment" },
+      { "M", "merge…" }, { "c", "checks" }, { "q", "close" }, { "g?", "keys" },
+    }),
+  })
+  M.render(s)
+end
+
+return M

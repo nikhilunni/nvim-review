@@ -1,0 +1,198 @@
+*nvim-review.txt*    Review GitHub pull requests inside Neovim
+
+==============================================================================
+CONTENTS                                                         *nvim-review*
+
+  Requirements ............ |nvim-review-requirements|
+  Commands ................ |nvim-review-commands|
+  Screens ................. |nvim-review-screens|
+  Keys .................... |nvim-review-keys|
+  Options ................. |nvim-review-options|
+  Highlights .............. |nvim-review-highlights|
+  Troubleshooting ......... |nvim-review-troubleshooting|
+
+==============================================================================
+REQUIREMENTS                                        *nvim-review-requirements*
+
+Neovim 0.11+, git, and the GitHub CLI `gh` logged in (`gh auth login`).
+Optional: Neotest (running tests), tree-sitter parsers (colours, test lists),
+language servers, and kitty or Ghostty (author pictures).
+
+`:checkhealth nvim-review` reports what was found.
+
+==============================================================================
+COMMANDS                                                *nvim-review-commands*
+
+                                                                     *:Review*
+:Review                 Open the inbox.
+:Review {number}        Open a pull request of the current repository.
+:Review {owner}/{name}#{number}
+:Review {url}           Open any pull request.
+:Review clean           Remove pull request worktrees that are not in use.
+
+Lua: >lua
+  require("nvim-review").inbox()
+  require("nvim-review").open("owner/name#123", "diff")  -- or "overview"
+<
+==============================================================================
+SCREENS                                                  *nvim-review-screens*
+
+Inbox ~
+Pull requests waiting on you ("To review"), your own ("Created"), or both
+("All"). Inside a repository with a GitHub remote the list is limited to that
+repository; `a` switches to all repositories and back.
+
+Overview ~
+One pull request: who wants to merge what, reviewers, checks, branch and merge
+state, description, and activity. Opens in its own tabpage.
+
+Diff ~
+Every changed file in one read-only buffer. Unchanged code is folded; test
+files show as a list of changed tests; generated, deleted and reviewed files
+start folded. Comment threads are drawn as boxes under the line they belong
+to.
+
+Real files ~
+`<CR>` in the diff opens the file from the pull request's worktree. Added
+lines are tinted, removed lines and comment threads are drawn as virtual
+lines, and the file itself is untouched. `<BS>` returns to the diff.
+
+The worktree is created from your local clone, under Neovim's cache directory,
+and pinned to the pull request's head commit. Your own checkout is never
+changed. Without a local clone the diff is read from GitHub and real files are
+unavailable.
+
+==============================================================================
+KEYS                                                        *nvim-review-keys*
+
+`g?` on any screen lists its keys. In a real file use {prefix}`?`.
+
+Inbox ~
+  <CR> o     open                    d          open the diff
+  1 2 3      tabs                    <Tab>      next tab
+  ]] [[      sections                /          filter
+  s          snooze                  S          show snoozed
+  a          this repo / all         gx  y      browser, copy URL
+  R          refresh                 q          close
+
+Overview ~
+  d <Tab>    diff                    A          approve
+  S          submit review           C          comment
+  r          request reviewer        M          merge menu
+  U          update branch           c          checks
+  D          draft / ready           X          close / reopen
+  ]] [[      sections                gx R q     browser, refresh, close
+
+Diff ~
+  ]c [c      change                  ]f [f      file
+  ]t [t      thread                  ]u [u      unreviewed file
+  ]p [p      your pending comments   gf  gs     pick file, pick function
+  <Tab>      fold here               zM zR      fold / unfold all files
+  + -        more / less context     ge         whole file
+  gS         test list / plain diff
+  <CR>       open the real file      gd K grr   definition, hover, references
+  c          comment (n, x)          s          suggest a change (n, x)
+  gC         comment on the file     r x e dd   reply, resolve, edit, delete
+  ga         react                   m          mark file reviewed
+  S A        submit, approve
+  t T gT     run test / file / all   gO         test output
+  o          overview                gc         choose commits
+  gh         hide reviewed files     gx R q     browser, refresh, close
+
+Real file ~  ({prefix} defaults to <leader>r)
+  ]c [c  ]f [f  ]t [t                <BS>       back to the diff
+  {prefix}c  comment (n, x)          {prefix}s  suggest (n, x)
+  {prefix}r  reply                   {prefix}x  resolve
+  {prefix}e  edit                    {prefix}K  thread in a window
+  {prefix}z  fold thread             {prefix}m  mark file reviewed
+  {prefix}t  run nearest test        {prefix}o  toggle the changes
+  {prefix}S  submit review           {prefix}?  list keys
+
+Comment editor ~
+  <C-s> or :w   add to your pending review
+  <M-s>         post right away
+  <C-c>         close, keeping the text as a draft
+  @             complete a participant's name
+
+==============================================================================
+OPTIONS                                                  *nvim-review-options*
+
+Calling setup() is optional. >lua
+  require("nvim-review").setup({
+    inbox = { scope = "auto", limit = 50 },
+    remote = "auto",
+    clone_roots = { "~/Projects" },
+    link_dependencies = { "node_modules" },
+    avatars = true,
+    avatar_terminals = {},
+    prefix = "<leader>r",
+    context = 3,
+    thread_width = 84,
+    tests = { preview = true, patterns = {} },
+    generated = {},
+    merge_method = nil,
+    keymaps = {},
+    github_host = "github.com",
+  })
+<
+inbox.scope         "auto": the current repository when there is one, else
+                    everything. "repo": always the current repository.
+                    "all": always everything.
+remote              Remote that names the repository on GitHub. "auto"
+                    prefers `upstream` over `origin`.
+clone_roots         Directories searched (two levels deep) for a local clone
+                    when a pull request belongs to another repository.
+link_dependencies   Directory names symlinked from your clone into each
+                    worktree so tools find installed dependencies.
+avatars             Author pictures in comment boxes. Used in kitty and
+                    Ghostty; initials elsewhere. false turns them off.
+avatar_terminals    Extra $TERM_PROGRAM values to treat as able to draw
+                    inline images.
+prefix              Prefix for review actions in real files.
+context             Unchanged lines shown around each change.
+tests.preview       Show test files as lists of changed tests.
+tests.patterns      Extra globs that mark a file as a test file.
+generated           Extra globs that mark a file as generated.
+merge_method        "squash", "merge" or "rebase"; nil uses the repository's.
+keymaps             Per screen (inbox, overview, diff, file): action name to
+                    key, or false to remove. Example: >lua
+                      keymaps = { diff = { reviewed = "v", next_hunk = "]h" } }
+<
+==============================================================================
+HIGHLIGHTS                                            *nvim-review-highlights*
+
+All groups start with `NvimReview` and link to standard groups by default, so
+they follow your colour scheme. The ones most worth overriding:
+
+  NvimReviewAddLine  NvimReviewDelLine    line backgrounds (DiffAdd, DiffDelete)
+  NvimReviewAddWord  NvimReviewDelWord    changed part of a line (DiffText)
+  NvimReviewBorder                        comment boxes
+  NvimReviewBorderPending                 boxes holding an unsent comment
+  NvimReviewBorderResolved                resolved threads
+  NvimReviewFileHeader                    file header lines in the diff
+
+==============================================================================
+TROUBLESHOOTING                                  *nvim-review-troubleshooting*
+
+"gh was not found" / "gh is not logged in"
+    Install the GitHub CLI and run `gh auth login`.
+
+"No local clone of owner/name was found"
+    Clone the repository under one of `clone_roots`, or add its parent
+    directory to that option. The diff still loads from GitHub meanwhile.
+
+A language server does not start in a real file
+    The file lives in a separate worktree with no build output. Dependency
+    directories listed in `link_dependencies` are linked in; other toolchains
+    may need a first build inside the worktree (its path is the tab's
+    directory, see `:pwd`).
+
+Tests show as skipped
+    The runner could not start in the worktree, usually for the same reason.
+    `gO` on a test row shows the runner's output.
+
+GitHub rejects a comment
+    Comments are accepted only on or within three lines of a change. Use `gC`
+    to comment on the whole file.
+
+ vim:tw=78:ts=8:ft=help:norl:

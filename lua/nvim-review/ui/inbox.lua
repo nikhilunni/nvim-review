@@ -1,0 +1,626 @@
+-- The inbox: pull requests waiting on you, and your own.
+local async = require("nvim-review.async")
+local classify = require("nvim-review.classify")
+local config = require("nvim-review.config")
+local gh = require("nvim-review.gh.client")
+local git = require("nvim-review.git")
+local model = require("nvim-review.model")
+local queries = require("nvim-review.gh.queries")
+local util = require("nvim-review.util")
+local view = require("nvim-review.ui.view")
+local Doc = require("nvim-review.ui.doc")
+
+local M = {}
+
+local TABS = { "To review", "Created", "All" }
+
+---@class NvimReviewInbox
+local state = {
+  buf = nil,
+  tab = 1,
+  repo = nil, -- { owner, name } when scoped to one repository
+  home = nil, -- the repository Neovim was opened in, if any
+  data = nil,
+  filter = nil,
+  show_snoozed = false,
+  loading = false,
+  error = nil,
+  rows = {},
+  collapsed = {},
+}
+M.state = state
+
+local function snoozes()
+  local s = util.state()
+  s.snoozed = s.snoozed or {}
+  return s.snoozed
+end
+
+local function is_snoozed(pr)
+  local entry = snoozes()[pr.url]
+  if not entry then
+    return false
+  end
+  if entry.until_time and os.time() >= entry.until_time then
+    snoozes()[pr.url] = nil
+    return false
+  end
+  if entry.until_head and entry.until_head ~= pr.headRefOid then
+    snoozes()[pr.url] = nil
+    return false
+  end
+  return true
+end
+
+-- Lower sorts first: closest to being mergeable, then most recently updated.
+local function rank(pr)
+  local checks = model.checks_state(pr)
+  local score = 0
+  if pr.isDraft then
+    score = score + 100
+  end
+  if checks == "FAILURE" then
+    score = score + 20
+  elseif checks == "PENDING" then
+    score = score + 10
+  end
+  if pr.mergeable == "CONFLICTING" then
+    score = score + 30
+  end
+  return score
+end
+
+local function sorted(list)
+  table.sort(list, function(a, b)
+    local ra, rb = rank(a), rank(b)
+    if ra ~= rb then
+      return ra < rb
+    end
+    return (a.updatedAt or "") > (b.updatedAt or "")
+  end)
+  return list
+end
+
+local function matches_filter(pr)
+  local filter = state.filter
+  if not filter or filter == "" then
+    return true
+  end
+  local labels = {}
+  for _, l in ipairs(pr.labels and pr.labels.nodes or {}) do
+    labels[#labels + 1] = l.name:lower()
+  end
+  local author = (pr.author and pr.author.login or ""):lower()
+  for token in filter:lower():gmatch("%S+") do
+    local key, value = token:match("^(%a+):(.+)$")
+    local ok
+    if key == "author" then
+      ok = author:find(value, 1, true) ~= nil
+    elseif key == "label" then
+      ok = false
+      for _, l in ipairs(labels) do
+        ok = ok or l:find(value, 1, true) ~= nil
+      end
+    elseif key == "checks" then
+      local c = model.checks_state(pr)
+      ok = (value:find("^fail") and c == "FAILURE")
+        or (value:find("^ok") or value:find("^pass")) and c == "SUCCESS"
+        or (value:find("^run") or value:find("^pend")) and c == "PENDING"
+        or false
+    elseif key == "draft" then
+      ok = (value == "yes" or value == "true") == (pr.isDraft == true)
+    elseif key == "repo" then
+      ok = pr.repository.nameWithOwner:lower():find(value, 1, true) ~= nil
+    else
+      local hay = (pr.title .. " " .. author .. " " .. pr.repository.nameWithOwner .. " #" .. pr.number):lower()
+      ok = hay:find(token, 1, true) ~= nil
+    end
+    if not ok then
+      return false
+    end
+  end
+  return true
+end
+
+--- Turn the raw search results into titled sections for the current tab.
+local function sections()
+  local data = state.data or state.partial
+  if not data then
+    return {}
+  end
+  data = { direct = data.direct or {}, team = data.team or {}, reviewed = data.reviewed or {}, mine = data.mine or {} }
+  local direct_ids = {}
+  for _, pr in ipairs(data.direct) do
+    direct_ids[pr.id] = true
+  end
+  local requested_ids = vim.deepcopy(direct_ids)
+  local team = {}
+  for _, pr in ipairs(data.team) do
+    requested_ids[pr.id] = true
+    if not direct_ids[pr.id] then
+      team[#team + 1] = pr
+    end
+  end
+  local rereview = {}
+  for _, pr in ipairs(data.reviewed) do
+    local mine = pr.viewerLatestReview
+    if not requested_ids[pr.id] and mine and mine.state ~= "PENDING" and mine.commit
+      and mine.commit.oid ~= pr.headRefOid then
+      rereview[#rereview + 1] = pr
+    end
+  end
+  local ready, changes, waiting, drafts = {}, {}, {}, {}
+  for _, pr in ipairs(data.mine) do
+    if pr.isDraft then
+      drafts[#drafts + 1] = pr
+    elseif pr.reviewDecision == "CHANGES_REQUESTED" then
+      changes[#changes + 1] = pr
+    elseif pr.reviewDecision == "APPROVED" and model.checks_state(pr) ~= "FAILURE" then
+      ready[#ready + 1] = pr
+    else
+      waiting[#waiting + 1] = pr
+    end
+  end
+
+  local review = {
+    { id = "direct", title = "Needs your review", prs = vim.list_slice(data.direct) },
+    { id = "rereview", title = "Re-review: new commits since your review", prs = rereview },
+    { id = "team", title = "Team requests", prs = team },
+  }
+  local created = {
+    { id = "ready", title = "Ready to merge", prs = ready, mine = true },
+    { id = "changes", title = "Changes requested", prs = changes, mine = true },
+    { id = "waiting", title = "Waiting for review", prs = waiting, mine = true },
+    { id = "drafts", title = "Drafts", prs = drafts, mine = true },
+  }
+  local list
+  if state.tab == 1 then
+    list = review
+  elseif state.tab == 2 then
+    list = created
+  else
+    list = vim.list_extend(review, created)
+  end
+
+  local snoozed = {}
+  for _, section in ipairs(list) do
+    local kept = {}
+    for _, pr in ipairs(section.prs) do
+      if matches_filter(pr) then
+        if is_snoozed(pr) then
+          snoozed[#snoozed + 1] = pr
+        else
+          kept[#kept + 1] = pr
+        end
+      end
+    end
+    section.prs = sorted(kept)
+  end
+  list[#list + 1] = { id = "snoozed", title = "Snoozed", prs = sorted(snoozed), snoozed = true }
+  return list
+end
+
+local function size_chunks(pr)
+  local adds, dels, differs = pr.additions, pr.deletions, false
+  local files = pr.files and pr.files.nodes
+  if files and pr.changedFiles and #files >= pr.changedFiles then
+    local a, d, diff = classify.implementation_size(files)
+    -- A PR made only of tests or docs still shows its real size.
+    if a + d > 0 or not diff then
+      adds, dels, differs = a, d, diff
+    end
+  end
+  local a, d = "+" .. adds, "−" .. dels
+  return {
+    { util.rpad(a, 6), "NvimReviewAdd" },
+    { " " },
+    { util.pad(d, 6), "NvimReviewDel" },
+    { differs and "[*]" or "   ", "NvimReviewDim" },
+  }
+end
+
+local function decision_chunk(pr)
+  if pr.reviewDecision == "APPROVED" then
+    return { "approved ", "NvimReviewOk" }
+  elseif pr.reviewDecision == "CHANGES_REQUESTED" then
+    return { "changes  ", "NvimReviewErr" }
+  elseif pr.reviewDecision == "REVIEW_REQUIRED" then
+    return { "review   ", "NvimReviewWarn" }
+  end
+  return { "         " }
+end
+
+local function render()
+  local buf = state.buf
+  if not buf or not vim.api.nvim_buf_is_valid(buf) then
+    return
+  end
+  local win = vim.fn.bufwinid(buf)
+  local width = win ~= -1 and vim.api.nvim_win_get_width(win) or vim.o.columns
+  local doc = Doc.new()
+  local cursor_pr = state.rows[win ~= -1 and view.row(win) or 0]
+
+  if state.error then
+    doc:blank()
+    for _, line in ipairs(util.wrap(state.error, width - 4)) do
+      doc:add({ { "  " .. line, "NvimReviewErr" } })
+    end
+    doc:blank()
+    doc:add({ { "  Press R to try again.", "NvimReviewDim" } })
+  elseif not state.data and not state.partial then
+    doc:blank()
+    doc:add({ { "  Loading pull requests…", "NvimReviewDim" } })
+  else
+    local show_repo = state.repo == nil
+    local repo_w = show_repo and 22 or 0
+    local fixed = 3 + repo_w + 7 + 1 + 14 + 1 + 16 + 3 + 5
+    local title_w = math.max(20, width - fixed - 1)
+    local any = false
+    for _, section in ipairs(sections()) do
+      local count = #section.prs
+      if count > 0 or (section.id == "direct" and state.tab ~= 2) then
+        any = true
+        local hidden = section.snoozed and not state.show_snoozed or state.collapsed[section.id]
+        local title = " " .. section.title .. (hidden and "  ▸" or "")
+        doc:add({
+          { util.pad(title, width - 6), "NvimReviewSection" },
+          { util.rpad(tostring(count), 5), "NvimReviewDim" },
+        }, { section = section.id })
+        if count == 0 then
+          doc:add({ { "    Nothing waiting on you.", "NvimReviewDim" } })
+        end
+        if not hidden then
+          for _, pr in ipairs(section.prs) do
+            local dim = pr.isDraft and "NvimReviewDraft" or nil
+            local chunks = {
+              { pr.isReadByViewer and "   " or " ● ", "NvimReviewUnread" },
+            }
+            if show_repo then
+              local short = pr.repository.nameWithOwner:match("/(.+)$") or pr.repository.nameWithOwner
+              chunks[#chunks + 1] = { util.pad(short, repo_w - 1) .. " ", "NvimReviewRepo" }
+            end
+            chunks[#chunks + 1] = { util.pad("#" .. pr.number, 7), "NvimReviewNumber" }
+            chunks[#chunks + 1] = { " " }
+            local title_text = (pr.isDraft and "[draft] " or "") .. pr.title
+            chunks[#chunks + 1] = { util.pad(title_text, title_w), dim }
+            chunks[#chunks + 1] = { " " }
+            if section.mine then
+              chunks[#chunks + 1] = decision_chunk(pr)
+              chunks[#chunks + 1] = { "     " }
+            else
+              chunks[#chunks + 1] = { util.pad(pr.author and pr.author.login or "ghost", 14), "NvimReviewAuthor" }
+            end
+            vim.list_extend(chunks, size_chunks(pr))
+            local icon, hl = model.checks_icon(model.checks_state(pr))
+            chunks[#chunks + 1] = { " " .. icon .. " ", hl }
+            chunks[#chunks + 1] = { util.rpad(util.ago(pr.updatedAt), 4), "NvimReviewDim" }
+            doc:add(chunks, { pr = pr, section = section.id })
+          end
+        end
+        doc:blank({ section = section.id })
+      end
+    end
+    if not any then
+      doc:blank()
+      doc:add({ { "  No pull requests here.", "NvimReviewDim" } })
+    end
+    if state.filter and state.filter ~= "" then
+      doc:add({ { "  filter: " .. state.filter .. "   (/ to change, empty to clear)", "NvimReviewDim" } })
+    end
+  end
+
+  doc:render(buf, view.ns)
+  state.rows = doc.data
+
+  if win ~= -1 then
+    local tabs = {}
+    for i, name in ipairs(TABS) do
+      local hl = i == state.tab and "%#NvimReviewTabActive#" or "%#NvimReviewTabInactive#"
+      tabs[#tabs + 1] = ("%s %d %s %%*"):format(hl, i, name)
+    end
+    local scope
+    if state.repo then
+      scope = ("scope: %s/%s  (a: all repos)"):format(state.repo.owner, state.repo.name)
+    elseif state.home then
+      scope = ("scope: all repos  (a: %s/%s)"):format(state.home.owner, state.home.name)
+    else
+      scope = "scope: all repos"
+    end
+    vim.wo[win][0].winbar = ("%%#NvimReviewTitle# Reviews %%*  %s%%=%s%%#NvimReviewDim#%s %%*"):format(
+      table.concat(tabs, " "),
+      state.loading and "%#NvimReviewWarn#refreshing…  " or "",
+      view.esc(scope)
+    )
+    -- Keep the cursor on the same pull request across redraws.
+    local target
+    if cursor_pr and cursor_pr.pr then
+      for row, data in pairs(doc.data) do
+        if data.pr and data.pr.id == cursor_pr.pr.id then
+          target = row
+          break
+        end
+      end
+    end
+    if not target then
+      for row = 1, doc:count() do
+        if doc.data[row] and doc.data[row].pr then
+          target = row
+          break
+        end
+      end
+    end
+    if target then
+      pcall(vim.api.nvim_win_set_cursor, win, { target, 0 })
+    end
+  end
+end
+M.render = render
+
+local function search_strings()
+  local base = "is:pr is:open archived:false"
+  if state.repo then
+    base = base .. (" repo:%s/%s"):format(state.repo.owner, state.repo.name)
+  end
+  return {
+    direct = base .. " user-review-requested:@me",
+    team = base .. " review-requested:@me",
+    reviewed = base .. " reviewed-by:@me -author:@me",
+    mine = base .. " author:@me",
+    n = config.options.inbox.limit,
+  }
+end
+
+function M.refresh()
+  if state.loading then
+    return
+  end
+  state.loading = true
+  render()
+  local strings = search_strings()
+  local fresh, left, failed = {}, 4, nil
+  for _, key in ipairs({ "direct", "team", "reviewed", "mine" }) do
+    local function done()
+      left = left - 1
+      if left > 0 then
+        -- Show sections as they arrive on first load.
+        if not state.data and not failed then
+          state.partial = fresh
+        end
+      else
+        state.loading = false
+        state.partial = nil
+        if failed then
+          state.error = failed
+        else
+          state.data, state.error = fresh, nil
+        end
+      end
+      render()
+    end
+    async.run(function()
+      local data = gh.graphql(queries.inbox, { q = strings[key], n = strings.n })
+      -- Search can return non-PR nodes as empty tables; drop them.
+      fresh[key] = vim.tbl_filter(function(pr)
+        return pr.number ~= nil
+      end, data.search.nodes or {})
+      done()
+    end, function(err)
+      failed = failed or err
+      fresh[key] = {}
+      done()
+    end)
+  end
+end
+
+local function current()
+  local data = state.rows[view.row()]
+  return data and data.pr, data
+end
+
+local function open(which)
+  local pr = current()
+  if not pr then
+    local _, data = current()
+    if data and data.section then
+      if data.section == "snoozed" then
+        state.show_snoozed = not state.show_snoozed
+      else
+        state.collapsed[data.section] = not state.collapsed[data.section]
+      end
+      render()
+    end
+    return
+  end
+  local owner, name = pr.repository.nameWithOwner:match("^(.-)/(.+)$")
+  require("nvim-review.session").open({ owner = owner, name = name }, pr.number, { view = which, seed = pr })
+end
+
+local function snooze()
+  local pr = current()
+  if not pr then
+    return
+  end
+  if snoozes()[pr.url] then
+    snoozes()[pr.url] = nil
+    util.save_state()
+    render()
+    return
+  end
+  local choices = {
+    { "For 1 hour", { until_time = os.time() + 3600 } },
+    { "For 4 hours", { until_time = os.time() + 4 * 3600 } },
+    { "Until tomorrow", { until_time = os.time() + 20 * 3600 } },
+    { "For a week", { until_time = os.time() + 7 * 86400 } },
+    { "Until new commits are pushed", { until_head = pr.headRefOid } },
+  }
+  vim.ui.select(choices, {
+    prompt = ("Snooze #%d"):format(pr.number),
+    format_item = function(item)
+      return item[1]
+    end,
+  }, function(choice)
+    if choice then
+      snoozes()[pr.url] = choice[2]
+      util.save_state()
+      render()
+    end
+  end)
+end
+
+local function set_tab(n)
+  return function()
+    state.tab = n
+    render()
+  end
+end
+
+local function toggle_scope()
+  if state.repo then
+    state.repo = nil
+  elseif state.home then
+    state.repo = { owner = state.home.owner, name = state.home.name }
+  else
+    util.notify("Not inside a repository with a GitHub remote, so there is no repository to narrow to.")
+    return
+  end
+  state.data = nil
+  M.refresh()
+end
+
+local function filter()
+  vim.ui.input({
+    prompt = "Filter (text, author:x, label:x, checks:failing, draft:no): ",
+    default = state.filter or "",
+  }, function(input)
+    if input ~= nil then
+      state.filter = input
+      render()
+    end
+  end)
+end
+
+local function jump_section(dir)
+  return function()
+    view.jump(state.rows, #state.rows, dir, function(data, row)
+      return data and data.section and not data.pr and vim.api.nvim_buf_get_lines(state.buf, row - 1, row, false)[1] ~= ""
+    end)
+  end
+end
+
+local function actions()
+  return {
+    { "open", "<CR>", function() open("overview") end, "Open the pull request", group = "Open" },
+    { "diff", "d", function() open("diff") end, "Open straight to the diff", group = "Open" },
+    { "overview", "o", function() open("overview") end, "Open the overview", group = "Open" },
+    { "browser", "gx", function()
+      local pr = current()
+      if pr then util.open_url(pr.url) end
+    end, "Open on GitHub", group = "Open" },
+    { "yank", "y", function()
+      local pr = current()
+      if pr then
+        vim.fn.setreg("+", pr.url)
+        vim.fn.setreg('"', pr.url)
+        util.notify("Copied " .. pr.url)
+      end
+    end, "Copy the URL", group = "Open" },
+    { "tab_review", "1", set_tab(1), "To review", group = "Tabs" },
+    { "tab_created", "2", set_tab(2), "Created by you", group = "Tabs" },
+    { "tab_all", "3", set_tab(3), "All", group = "Tabs" },
+    { "next_tab", "<Tab>", function() set_tab(state.tab % #TABS + 1)() end, "Next tab", group = "Tabs" },
+    { "prev_tab", "<S-Tab>", function() set_tab((state.tab - 2) % #TABS + 1)() end, "Previous tab", group = "Tabs" },
+    { "next_section", "]]", jump_section(1), "Next section", group = "Move" },
+    { "prev_section", "[[", jump_section(-1), "Previous section", group = "Move" },
+    { "filter", "/", filter, "Filter the list", group = "List" },
+    { "snooze", "s", snooze, "Snooze or unsnooze", group = "List" },
+    { "toggle_snoozed", "S", function()
+      state.show_snoozed = not state.show_snoozed
+      render()
+    end, "Show or hide snoozed", group = "List" },
+    { "scope", "a", toggle_scope, "Switch between this repository and all", group = "List" },
+    { "refresh", "R", function() M.refresh() end, "Refresh", group = "List" },
+    { "close", "q", function() M.close() end, "Close", group = "List" },
+  }
+end
+
+function M.close()
+  if #vim.api.nvim_list_tabpages() > 1 then
+    vim.cmd("tabclose")
+  else
+    vim.cmd("enew")
+  end
+end
+
+local function initial_scope()
+  local scope = config.options.inbox.scope
+  state.home = git.current_repo()
+  if scope == "all" then
+    return nil
+  end
+  if state.home then
+    return { owner = state.home.owner, name = state.home.name }
+  end
+  if scope == "repo" then
+    return false
+  end
+  return nil
+end
+
+--- Open (or focus) the inbox.
+function M.open()
+  if state.buf and vim.api.nvim_buf_is_valid(state.buf) then
+    local win = vim.fn.bufwinid(state.buf)
+    if win ~= -1 then
+      vim.api.nvim_set_current_win(win)
+    else
+      local wins = vim.fn.win_findbuf(state.buf)
+      if #wins > 0 then
+        vim.api.nvim_set_current_win(wins[1])
+      else
+        vim.cmd("tabnew")
+        view.show(0, state.buf)
+      end
+    end
+    M.refresh()
+    return
+  end
+
+  local scope = initial_scope()
+  if scope == false then
+    util.warn('inbox.scope is "repo" but this directory is not a repository with a GitHub remote.')
+    return
+  end
+  state.repo = scope
+
+  state.buf = view.buffer("review://inbox", "nvim-review-inbox")
+  local empty = vim.api.nvim_buf_get_name(0) == "" and not vim.bo.modified and vim.api.nvim_buf_line_count(0) <= 1
+  if not empty then
+    vim.cmd("tabnew")
+  end
+  local scratch = vim.api.nvim_get_current_buf()
+  view.show(0, state.buf, {
+    statusline = view.hints({
+      { "<CR>", "open" }, { "d", "diff" }, { "/", "filter" }, { "s", "snooze" },
+      { "a", "scope" }, { "R", "refresh" }, { "g?", "keys" },
+    }),
+  })
+  if scratch ~= state.buf and vim.api.nvim_buf_get_name(scratch) == "" and not vim.bo[scratch].modified then
+    pcall(vim.api.nvim_buf_delete, scratch, {})
+  end
+  view.map(state.buf, "inbox", actions())
+  vim.api.nvim_create_autocmd("WinResized", {
+    buffer = state.buf,
+    callback = function()
+      render()
+    end,
+  })
+  vim.api.nvim_create_autocmd("BufWipeout", {
+    buffer = state.buf,
+    callback = function()
+      state.buf = nil
+    end,
+  })
+  M.refresh()
+end
+
+return M
