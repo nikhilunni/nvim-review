@@ -24,3 +24,5 @@ function M.size(stack)
 end
 
 return M
+
+-- layer 1: Add clear to the stack
