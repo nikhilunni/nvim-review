@@ -95,7 +95,8 @@ Diff ~
   ]c [c      change                  ]f [f      file
   ]t [t      thread                  ]u [u      unreviewed file
   ]p [p      your pending comments   gf  gs     pick file, pick function
-  ]s [s      up / down the stack
+  ]s [s      up / down the stack     } {        next / previous blank line,
+                                                fold or file (n, x, o)
   <Tab>      fold here               zM zR      fold / unfold all files
   + -        more / less context     ge         whole file
   gS         test list / plain diff

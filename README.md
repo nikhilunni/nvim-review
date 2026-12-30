@@ -110,7 +110,7 @@ Anything that writes to GitHub asks first.
 
 | Group | Keys |
 |---|---|
-| Move | `]c` `[c` change · `]f` `[f` file · `]t` `[t` thread · `]u` `[u` unreviewed file · `]p` `[p` your pending comments · `]s` `[s` stack · `gf` file… · `gs` changed function… |
+| Move | `}` `{` paragraph (blank line, fold or file) · `]c` `[c` change · `]f` `[f` file · `]t` `[t` thread · `]u` `[u` unreviewed file · `]p` `[p` your pending comments · `]s` `[s` stack · `gf` file… · `gs` changed function… |
 | Fold | `<Tab>` file, test or thread under the cursor · `zM` `zR` all files · `+` `-` more / less context · `ge` whole file · `gS` test list / plain diff |
 | Explore | `<CR>` open the real file · `gd` definition · `K` hover · `grr` references |
 | Comment | `c` comment (line, or selection in visual mode; on a thread: reply) · `s` suggest a change · `gC` whole file · `r` reply · `x` resolve · `e` edit · `dd` delete · `ga` react |

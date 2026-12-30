@@ -560,6 +560,49 @@ local function jump(s, dir, pred, label)
   end
 end
 
+--- Where a paragraph motion stops: a code line with nothing on it, a row of
+--- folded unchanged lines, a file header, or a line that is not part of any
+--- file (the separator under the header, the end of the buffer).
+local function is_paragraph_break(data)
+  if not data then
+    return true
+  elseif data.kind == "gap" or data.kind == "file" then
+    return true
+  elseif data.kind == "line" then
+    local row, file = data.row, data.file
+    local text = (row.kind == "del" and file.base_lines[row.old] or file.head_lines[row.new]) or ""
+    return not text:find("%S")
+  end
+  return false
+end
+
+--- `}` and `{` over the code in the diff, with counts, in normal, visual and
+--- operator-pending mode.
+local function paragraph(s, dir)
+  return function()
+    local screen = s.screens.diff
+    local last = vim.api.nvim_buf_line_count(0)
+    local line = view.row()
+    for _ = 1, vim.v.count1 do
+      local i = line + dir
+      -- Leave the break the cursor is on or next to, then run to the next one.
+      while i >= 1 and i <= last and is_paragraph_break(screen.rows[i]) do
+        i = i + dir
+      end
+      while i >= 1 and i <= last and not is_paragraph_break(screen.rows[i]) do
+        i = i + dir
+      end
+      line = math.max(1, math.min(last, i))
+    end
+    if line ~= view.row() then
+      if vim.fn.mode() == "n" then
+        vim.cmd("normal! m'")
+      end
+      vim.api.nvim_win_set_cursor(0, { line, 0 })
+    end
+  end
+end
+
 local function is_change_start(data)
   if not data then
     return false
@@ -882,6 +925,8 @@ local function actions(s)
   return {
     { "next_hunk", "]c", function() jump(s, 1, is_change_start, "change") end, "Next change", group = "Move" },
     { "prev_hunk", "[c", function() jump(s, -1, is_change_start, "change") end, "Previous change", group = "Move" },
+    { "next_paragraph", "}", paragraph(s, 1), "Next blank line, fold or file", mode = { "n", "x", "o" }, group = "Move" },
+    { "prev_paragraph", "{", paragraph(s, -1), "Previous blank line, fold or file", mode = { "n", "x", "o" }, group = "Move" },
     { "next_file", "]f", function() jump(s, 1, function(d) return d and d.kind == "file" end, "file") end, "Next file", group = "Move" },
     { "prev_file", "[f", function() jump(s, -1, function(d) return d and d.kind == "file" end, "file") end, "Previous file", group = "Move" },
     { "next_thread", "]t", function() jump(s, 1, function(d) return d and d.kind == "thread" and d.first end, "thread") end, "Next comment thread", group = "Move" },
