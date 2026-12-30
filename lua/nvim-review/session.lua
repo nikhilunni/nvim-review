@@ -118,6 +118,7 @@ function Session:refresh(opts)
       require("nvim-review.diffdata").load(self)
     end
     self:redraw()
+    self:load_stack()
     if self.reload_again then
       self.reload_again = nil
       self:refresh(opts)
@@ -127,6 +128,22 @@ function Session:refresh(opts)
     self.error = err
     self:redraw()
     util.err(err)
+  end)
+end
+
+--- Find the pull requests stacked under and on top of this one. Runs after
+--- the screens have painted; a failure only means no stack is shown.
+function Session:load_stack()
+  if not (self.pr and self.pr.state == "OPEN" and self.pr.baseRefName) then
+    self.stack, self.stack_loaded = nil, true
+    return
+  end
+  async.run(function()
+    self.stack = require("nvim-review.stack").load(self)
+    self.stack_loaded = true
+    self:redraw()
+  end, function()
+    self.stack_loaded = true
   end)
 end
 

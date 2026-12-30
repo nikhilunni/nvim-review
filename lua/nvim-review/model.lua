@@ -163,8 +163,34 @@ function M.status(pr)
   return state, hl, decision and decision[1], decision and decision[2]
 end
 
+--- Short review state for a row in a list of pull requests.
+function M.review_mark(pr)
+  if pr.isDraft then
+    return "draft", "NvimReviewDim"
+  elseif pr.reviewDecision == "APPROVED" then
+    return "✓ approved", "NvimReviewOk"
+  elseif pr.reviewDecision == "CHANGES_REQUESTED" then
+    return "✗ changes requested", "NvimReviewErr"
+  elseif pr.reviewDecision == "REVIEW_REQUIRED" then
+    return "○ review required", "NvimReviewWarn"
+  end
+  return "", "NvimReviewDim"
+end
+
+--- Is a review from `login` still requested on this pull request?
+function M.review_requested_from(pr, login)
+  for _, node in ipairs(pr.reviewRequests and pr.reviewRequests.nodes or {}) do
+    local who = node.requestedReviewer
+    if who and who.login and who.login == login then
+      return true
+    end
+  end
+  return false
+end
+
 --- A sentence on what stands between the PR and merging.
-function M.merge_summary(pr, checks)
+---@param below? table  the pull request this one is stacked on, if any
+function M.merge_summary(pr, checks, below)
   if pr.state == "MERGED" then
     return "Merged", "NvimReviewInfo"
   elseif pr.state == "CLOSED" then
@@ -175,6 +201,9 @@ function M.merge_summary(pr, checks)
     return "In the merge queue" .. (entry and entry.position and (", position " .. entry.position) or ""), "NvimReviewInfo"
   end
   local reasons = {}
+  if below then
+    reasons[#reasons + 1] = ("#%d below it has to merge first"):format(below.number)
+  end
   if pr.isDraft then
     reasons[#reasons + 1] = "still a draft"
   end

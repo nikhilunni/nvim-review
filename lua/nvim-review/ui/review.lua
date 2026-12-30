@@ -448,6 +448,10 @@ function M.render(s)
     if s.hide_reviewed then
       summary[#summary + 1] = { "     reviewed files hidden (gh)", "NvimReviewDim" }
     end
+    local under = require("nvim-review.stack").below(s.stack)
+    if under then
+      summary[#summary + 1] = { ("     on top of #%d"):format(under.number), "NvimReviewInfo" }
+    end
     doc:add(summary, { kind = "summary", key = "summary" })
     if s.stale then
       doc:add({ { " New commits were pushed to this pull request. Press R to load them.", "NvimReviewWarn" } },
@@ -931,6 +935,8 @@ local function actions(s)
     { "test_output", "gO", tests(s, "output"), "Show the output of the test under the cursor", group = "Tests" },
 
     { "overview", "o", function() s:show("overview") end, "Overview", group = "View" },
+    { "stack_next", "]s", function() require("nvim-review.actions").stack_move(s, 1) end, "Stack: the pull request on top of this one", group = "Move" },
+    { "stack_prev", "[s", function() require("nvim-review.actions").stack_move(s, -1) end, "Stack: the pull request this one sits on", group = "Move" },
     { "commits", "gc", act("pick_commits"), "Show only some commits…", group = "View" },
     { "hide_reviewed", "gh", function()
       s.hide_reviewed = not s.hide_reviewed

@@ -59,6 +59,11 @@ opening real files and running tests need one.
 **Comments** you add go into a pending review on GitHub, so they survive restarts and show
 on github.com. `S` submits the review (approve, request changes or comment).
 
+**Stacked pull requests.** When a pull request's base branch is another open pull request's
+branch, the overview lists the whole stack in merge order, with each layer's review and check
+state. `]s` and `[s` step up and down the stack and keep you on the screen you were on, so a
+stack can be reviewed diff by diff. The diff of a layer shows only that layer's changes.
+
 Every screen lists its keys under `g?`.
 
 ## Keys
@@ -95,6 +100,8 @@ of the count.
 | `c` | Checks (`<CR>` opens one, `r` reruns failed jobs) |
 | `D` | Draft / ready for review |
 | `X` | Close or reopen |
+| `]s` `[s` | Next / previous pull request in the stack |
+| `<CR>` | Open the pull request under the cursor (in the stack list) |
 | `]]` `[[` `gx` `R` `q` | Sections, browser, refresh, close |
 
 Anything that writes to GitHub asks first.
@@ -103,7 +110,7 @@ Anything that writes to GitHub asks first.
 
 | Group | Keys |
 |---|---|
-| Move | `]c` `[c` change · `]f` `[f` file · `]t` `[t` thread · `]u` `[u` unreviewed file · `]p` `[p` your pending comments · `gf` file… · `gs` changed function… |
+| Move | `]c` `[c` change · `]f` `[f` file · `]t` `[t` thread · `]u` `[u` unreviewed file · `]p` `[p` your pending comments · `]s` `[s` stack · `gf` file… · `gs` changed function… |
 | Fold | `<Tab>` file, test or thread under the cursor · `zM` `zR` all files · `+` `-` more / less context · `ge` whole file · `gS` test list / plain diff |
 | Explore | `<CR>` open the real file · `gd` definition · `K` hover · `grr` references |
 | Comment | `c` comment (line, or selection in visual mode; on a thread: reply) · `s` suggest a change · `gC` whole file · `r` reply · `x` resolve · `e` edit · `dd` delete · `ga` react |

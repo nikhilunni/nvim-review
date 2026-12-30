@@ -83,6 +83,23 @@ query($owner: String!, $name: String!, $number: Int!) {
 }
 ]]):gsub("ACTOR", ACTOR) .. M.pr_fragment
 
+-- One step of a stack: who sits under a branch and who sits on top of it.
+M.stack = [[
+query($owner: String!, $name: String!, $base: String!, $head: String!, $with_parents: Boolean!, $with_children: Boolean!) {
+  repository(owner: $owner, name: $name) {
+    defaultBranchRef { name }
+    parents: pullRequests(headRefName: $base, states: OPEN, first: 10) @include(if: $with_parents) { nodes { ...stacked } }
+    children: pullRequests(baseRefName: $head, states: OPEN, first: 20) @include(if: $with_children) { nodes { ...stacked } }
+  }
+}
+fragment stacked on PullRequest {
+  number title url isDraft state reviewDecision baseRefName headRefName isCrossRepository
+  author { login }
+  reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } } } }
+  commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+}
+]]
+
 M.merge_queue = [[
 query($owner: String!, $name: String!, $branch: String!) {
   repository(owner: $owner, name: $name) { mergeQueue(branch: $branch) { id } }

@@ -46,6 +46,13 @@ Overview ~
 One pull request: who wants to merge what, reviewers, checks, branch and merge
 state, description, and activity. Opens in its own tabpage.
 
+Stacks ~
+A pull request whose base branch is another open pull request's branch is
+part of a stack. The overview then lists the stack in merge order, base branch
+first, and marks where you are. `]s` and `[s` step through it and keep the
+screen you were on. Once a lower pull request merges and GitHub retargets the
+next one, only the open part of the stack is shown.
+
 Diff ~
 Every changed file in one read-only buffer. Unchanged code is folded; test
 files show as a list of changed tests; generated, deleted and reviewed files
@@ -81,12 +88,14 @@ Overview ~
   r          request reviewer        M          merge menu
   U          update branch           c          checks
   D          draft / ready           X          close / reopen
+  ]s [s      up / down the stack     <CR>       open a pull request in the stack
   ]] [[      sections                gx R q     browser, refresh, close
 
 Diff ~
   ]c [c      change                  ]f [f      file
   ]t [t      thread                  ]u [u      unreviewed file
   ]p [p      your pending comments   gf  gs     pick file, pick function
+  ]s [s      up / down the stack
   <Tab>      fold here               zM zR      fold / unfold all files
   + -        more / less context     ge         whole file
   gS         test list / plain diff

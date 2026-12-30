@@ -399,6 +399,43 @@ function M.merge(s)
   end)
 end
 
+--- Go one step along the stack: dir -1 toward the base, +1 away from it.
+--- Opens on the screen you are on, so a stack can be reviewed diff by diff.
+function M.stack_move(s, dir)
+  if not s.stack_loaded then
+    util.notify("Still looking for stacked pull requests. Try again in a moment.")
+    return
+  end
+  local stack = require("nvim-review.stack")
+  local targets = stack.neighbours(s.stack, dir)
+  local view = s.view or "overview"
+  local function go(pr)
+    require("nvim-review.session").open({ owner = s.owner, name = s.name }, pr.number, { view = view })
+  end
+  if #targets == 0 then
+    if not s.stack then
+      util.notify(("#%d is not part of a stack."):format(s.number))
+    elseif dir < 0 then
+      util.notify(("#%d is the bottom of the stack; it merges into %s."):format(s.number, s.stack.base or "the base branch"))
+    else
+      util.notify(("#%d is the top of the stack."):format(s.number))
+    end
+  elseif #targets == 1 then
+    go(targets[1])
+  else
+    vim.ui.select(targets, {
+      prompt = ("The stack branches after #%d"):format(s.number),
+      format_item = function(pr)
+        return ("#%d  %s"):format(pr.number, pr.title or "")
+      end,
+    }, function(choice)
+      if choice then
+        go(choice)
+      end
+    end)
+  end
+end
+
 function M.update_branch(s)
   if not loaded(s) then
     return

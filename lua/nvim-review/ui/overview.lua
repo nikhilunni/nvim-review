@@ -189,6 +189,63 @@ local function activity(doc, s, width)
   end
 end
 
+--- The stack this pull request belongs to: base branch first, then each pull
+--- request in the order they have to merge. Nothing is drawn for a pull
+--- request that stands alone.
+local function stack_section(doc, s, width)
+  local stack = s.stack
+  if not stack then
+    return
+  end
+  local viewer = s.viewer and s.viewer.login
+  -- Columns are only as wide as this stack needs.
+  local number_w, review_w, owed_w = 0, 0, 0
+  local everyone = vim.list_extend(vim.list_extend({}, stack.items), stack.forks)
+  for i, pr in ipairs(everyone) do
+    number_w = math.max(number_w, #tostring(pr.number) + 1)
+    review_w = math.max(review_w, util.width((model.review_mark(pr))))
+    if i ~= stack.index and viewer and model.review_requested_from(pr, viewer) then
+      owed_w = 15
+    end
+  end
+  local fixed = LABEL_W + 1 + 3 + number_w + 2 + (review_w > 0 and review_w + 2 or 0) + 3 + owed_w
+  local title_w = math.max(16, math.min(60, width - fixed - 1))
+  local first = true
+  local function head(text)
+    local chunk = label(first and text or "")
+    first = false
+    return chunk
+  end
+  doc:add({
+    head(("Stack %d/%d"):format(stack.index, #stack.items)),
+    { stack.base or "base", "NvimReviewLabel" },
+  }, { section = "stack" })
+  local function row(pr, marker, marker_hl, current)
+    local review, review_hl = model.review_mark(pr)
+    local icon, icon_hl = model.checks_icon(model.checks_state(pr))
+    local owed = not current and viewer and model.review_requested_from(pr, viewer)
+    doc:add({
+      head(""),
+      { marker .. "  ", marker_hl },
+      { util.pad("#" .. pr.number, number_w), "NvimReviewNumber" },
+      { "  " .. util.pad(util.trunc(pr.title or "", title_w), title_w), current and "NvimReviewSection" or nil },
+      { review_w > 0 and ("  " .. util.pad(review, review_w)) or "", review_hl },
+      { "  " .. icon, icon_hl },
+      { owed and "  ● your review" or "", "NvimReviewInfo" },
+    }, { stack_pr = pr.number, url = pr.url })
+  end
+  for i, pr in ipairs(stack.items) do
+    if i == stack.index then
+      row(pr, "▶", "NvimReviewOk", true)
+    else
+      row(pr, "│", "NvimReviewBorder", false)
+    end
+  end
+  for _, pr in ipairs(stack.forks) do
+    row(pr, "├", "NvimReviewBorder", false)
+  end
+end
+
 function M.render(s)
   local screen = s.screens.overview
   if not screen or not vim.api.nvim_buf_is_valid(screen.buf) then
@@ -243,6 +300,8 @@ function M.render(s)
   elseif not s.loaded then
     doc:add({ { " Loading…", "NvimReviewDim" } })
   else
+    stack_section(doc, s, width)
+
     -- Reviewers
     local reviewers = {}
     for _, r in ipairs(model.reviewers(pr)) do
@@ -303,7 +362,7 @@ function M.render(s)
       end
       doc:add({ label("Branch"), { branch, branch_hl } })
     end
-    local merge, merge_hl = model.merge_summary(pr, checks)
+    local merge, merge_hl = model.merge_summary(pr, checks, require("nvim-review.stack").below(s.stack))
     doc:add({ label("Merge"), { merge, merge_hl } })
 
     local labels = {}
@@ -368,6 +427,16 @@ local function actions(s)
       local data = s.screens.overview.rows[view.row()]
       util.open_url(data and data.url or s.pr.url)
     end, "Open on GitHub", group = "View" },
+    { "open_row", "<CR>", function()
+      local data = s.screens.overview.rows[view.row()]
+      if data and data.stack_pr and data.stack_pr ~= s.number then
+        require("nvim-review.session").open({ owner = s.owner, name = s.name }, data.stack_pr, { view = "overview" })
+      end
+    end, "Open the pull request under the cursor (in the stack list)", group = "View" },
+    { "stack_next", "]s", function() require("nvim-review.actions").stack_move(s, 1) end,
+      "Stack: the pull request on top of this one", group = "View" },
+    { "stack_prev", "[s", function() require("nvim-review.actions").stack_move(s, -1) end,
+      "Stack: the pull request this one sits on", group = "View" },
     { "next_section", "]]", function()
       local rows = s.screens.overview.rows
       view.jump(rows, vim.api.nvim_buf_line_count(0), 1, function(d) return d and d.section end)
