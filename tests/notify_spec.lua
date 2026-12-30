@@ -94,6 +94,43 @@ describe("notifications", function()
       notify.status_sequence("done", "Review requested: #2 pr 2"))
   end)
 
+  it("reads the terminal's answer to the feature query", function()
+    eq(true, notify.reply_supports("\027]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth"))
+    eq(true, notify.reply_supports("\027]7501;?"), "no list means the standard states")
+    eq(true, notify.reply_supports("\027]7501;?:kinds=question:future=1"))
+    eq(false, notify.reply_supports("\027]7501;?:states=idle,working"), "a terminal without the state we report")
+    eq(false, notify.reply_supports("\027]11;rgb:1a1a/1b1b/2626"))
+    eq(false, notify.reply_supports(nil))
+  end)
+
+  it("reports only when told to, or when the terminal has answered", function()
+    config.options.notify = { status = false }
+    eq(false, notify.status_supported())
+    config.options.notify = { status = true }
+    eq(true, notify.status_supported())
+    -- Headless: there is no terminal to ask, so the answer is no.
+    config.options.notify = { status = "auto" }
+    local answer
+    notify.detect(function(ok) answer = ok end)
+    eq(false, answer)
+    eq(false, notify.status_supported())
+    config.options.notify = nil
+  end)
+
+  it("passes notification text as arguments, never as script", function()
+    config.options.notify = { desktop = true }
+    local cmd = notify.banner_command("Reviews", 'Fix "quotes" & $(rm -rf) `x`')
+    if cmd then
+      eq('Fix "quotes" & $(rm -rf) `x`', cmd[#cmd])
+      for i = 1, #cmd - 2 do
+        eq(nil, cmd[i]:find("rm -rf", 1, true))
+      end
+    end
+    config.options.notify = { desktop = false }
+    eq(nil, notify.banner_command("Reviews", "x"))
+    config.options.notify = nil
+  end)
+
   it("keeps a report within what the protocol allows", function()
     -- One line, no control characters, and well under the size limits.
     local seq = notify.status_sequence("done", "tab\there\nnew line " .. string.rep("é", 600))

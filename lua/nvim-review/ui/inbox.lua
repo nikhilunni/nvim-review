@@ -794,6 +794,12 @@ local function on_screen()
   return state.buf ~= nil and vim.api.nvim_buf_is_valid(state.buf) and vim.fn.bufwinid(state.buf) ~= -1
 end
 local function watch()
+  local nopts = config.options.notify or {}
+  if nopts.enabled ~= false and nopts.status ~= false and nopts.status ~= true then
+    -- Find out now whether the terminal takes status reports, not at the
+    -- moment there is news.
+    require("nvim-review.notify").detect()
+  end
   local group = vim.api.nvim_create_augroup("nvim-review-inbox-watch", { clear = true })
   vim.api.nvim_create_autocmd("FocusLost", { group = group, callback = function() focused = false end })
   vim.api.nvim_create_autocmd("FocusGained", {

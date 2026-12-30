@@ -41,9 +41,13 @@ M.defaults = {
     -- A macOS system sound by name (Glass, Tink, Pop, Ping, Hero, Purr, …),
     -- or the path of a sound file. false: silent.
     sound = "Glass",
+    -- A desktop notification (a banner, on macOS). Uses terminal-notifier
+    -- when installed, otherwise osascript; notify-send on Linux.
+    desktop = true,
     -- Report to the terminal with the Program Status Protocol (OSC 7501), so
-    -- the pane shows that something is waiting. "auto": when the terminal is
-    -- known to support it.
+    -- the pane shows that something is waiting. "auto": ask the terminal
+    -- whether it supports the protocol and report only if it says yes.
+    -- true: report without asking. false: never.
     status = "auto",
     -- Keep checking after you leave the inbox (about 30 points an hour).
     -- false: only while the inbox is on screen.

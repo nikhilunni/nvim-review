@@ -1,5 +1,5 @@
 -- Telling you that something in the inbox needs you: a message in the
--- editor, a sound, and a status report to the terminal.
+-- editor, a sound, a desktop notification, and a status report to the terminal.
 --
 -- The terminal part is the Program Status Protocol (OSC 7501, revision 0.4):
 -- a program reports a state and the terminal shows it wherever it lists its
@@ -13,6 +13,8 @@
 --   * A report replaces its record, so every one carries app, title and msg.
 --   * The record is removed with "clear" when you next look at the inbox,
 --     and when Neovim exits: a "done" record outlives the program otherwise.
+--   * Support is found by asking: the protocol's query is sent once, and
+--     reports go out only to a terminal that answers it.
 local config = require("nvim-review.config")
 local util = require("nvim-review.util")
 
@@ -107,7 +109,86 @@ end
 
 -- ── terminal status ─────────────────────────────────────────────────────
 
---- Can the terminal take a status report?
+-- nil: not asked yet. Otherwise what the terminal said.
+local support ---@type boolean?
+local waiting = {} ---@type fun(ok: boolean)[]
+local DETECT_TIMEOUT = 1000
+
+--- Does this reply to the query say the terminal takes our reports? A reply
+--- that lists no states means the standard ones.
+function M.reply_supports(seq)
+  local body = type(seq) == "string" and seq:match("^\027%]7501;%s*%?(.*)$")
+  if not body then
+    return false
+  end
+  local states = body:match(":%s*states%s*=%s*([^:\027\007]*)")
+  if not states then
+    return true
+  end
+  for state in states:gmatch("[^,%s]+") do
+    if state == "done" then
+      return true
+    end
+  end
+  return false
+end
+
+--- Ask the terminal, once, whether it supports the protocol: send the query
+--- and wait a moment for the reply. Neovim hands terminal replies to
+--- TermResponse. (The specification also suggests following the query with a
+--- device attributes request to get a quick "no"; Neovim keeps that answer to
+--- itself, so silence until the timeout is the "no" here.)
+---@param cb? fun(ok: boolean)
+function M.detect(cb)
+  if support ~= nil then
+    return cb and cb(support)
+  end
+  waiting[#waiting + 1] = cb or function() end
+  if #waiting > 1 then
+    return
+  end
+  local group = vim.api.nvim_create_augroup("nvim-review-status-detect", { clear = true })
+  local timer = vim.uv.new_timer()
+  local function finish(ok)
+    if support ~= nil then
+      return
+    end
+    support = ok
+    pcall(vim.api.nvim_del_augroup_by_id, group)
+    if timer and not timer:is_closing() then
+      timer:stop()
+      timer:close()
+    end
+    util.log("INFO", "Terminal status reports (OSC 7501): " .. (ok and "supported" or "no answer from the terminal"))
+    local list = waiting
+    waiting = {}
+    for _, fn in ipairs(list) do
+      pcall(fn, ok)
+    end
+  end
+  if #vim.api.nvim_list_uis() == 0 then
+    return finish(false)
+  end
+  vim.api.nvim_create_autocmd("TermResponse", {
+    group = group,
+    callback = function(args)
+      local seq = type(args.data) == "table" and args.data.sequence or args.data
+      if type(seq) == "string" and seq:find("^\027%]7501;") then
+        finish(M.reply_supports(seq))
+      end
+    end,
+  })
+  timer:start(DETECT_TIMEOUT, 0, vim.schedule_wrap(function()
+    finish(false)
+  end))
+  if not pcall(vim.api.nvim_chan_send, vim.v.stderr, "\027]7501;?\027\\") then
+    finish(false)
+  end
+end
+
+--- Whether status reports are sent: true, false, or nil while the terminal
+--- has not answered yet. `status = true` sends them without asking, for a
+--- terminal whose answer cannot get back here; false never sends them.
 function M.status_supported()
   local setting = opts().status
   if setting == false then
@@ -115,11 +196,7 @@ function M.status_supported()
   elseif setting == true then
     return true
   end
-  -- Rex sets this in every pane. The protocol lets a program ask the terminal,
-  -- but reading the answer from inside Neovim is not dependable, so this goes
-  -- by the terminal's identity; `status = true` sends the reports anywhere
-  -- (terminals ignore sequences they do not know). tmux would swallow them.
-  return vim.env.REX_BLOCK ~= nil and vim.env.TMUX == nil
+  return support
 end
 
 local RECORD = "nvim-review"
@@ -155,7 +232,16 @@ end
 
 local reported = false
 local function report(state, msg)
-  if not M.status_supported() or #vim.api.nvim_list_uis() == 0 then
+  local ok = M.status_supported()
+  if ok == nil then
+    -- Not asked yet: ask, and send this once the terminal has answered.
+    return M.detect(function(yes)
+      if yes then
+        report(state, msg)
+      end
+    end)
+  end
+  if not ok or #vim.api.nvim_list_uis() == 0 then
     return
   end
   pcall(vim.api.nvim_chan_send, vim.v.stderr, M.status_sequence(state, msg))
@@ -205,6 +291,47 @@ local function play()
   end
 end
 
+-- ── desktop banner ──────────────────────────────────────────────────────
+
+--- The command that shows a desktop notification, or nil. The text is
+--- passed as arguments, never spliced into a script: titles come from GitHub.
+---@param title string
+---@param body string
+function M.banner_command(title, body)
+  if opts().desktop == false then
+    return nil
+  end
+  if vim.fn.has("mac") == 1 then
+    if vim.fn.executable("terminal-notifier") == 1 then
+      return { "terminal-notifier", "-title", title, "-message", body, "-group", "nvim-review" }
+    elseif vim.fn.executable("osascript") == 1 then
+      return {
+        "osascript",
+        "-e", "on run argv",
+        "-e", "display notification (item 2 of argv) with title (item 1 of argv)",
+        "-e", "end run",
+        title, body,
+      }
+    end
+  elseif vim.fn.executable("notify-send") == 1 then
+    return { "notify-send", "--app-name=nvim-review", "--", title, body }
+  end
+  return nil
+end
+
+local function banner(lines)
+  -- A leading "-" or "\\" would be read as an option or an escape by some of these.
+  local body = table.concat(lines, "\n"):gsub("^[-\\]", " %0")
+  local cmd = M.banner_command("Reviews", body)
+  if cmd then
+    pcall(vim.system, cmd, { detach = true }, function(res)
+      if res.code ~= 0 then
+        util.log("WARN", "Desktop notification failed: " .. vim.trim(res.stderr or ""))
+      end
+    end)
+  end
+end
+
 -- ── delivery ────────────────────────────────────────────────────────────
 
 --- Announce events found by an inbox check.
@@ -224,6 +351,7 @@ function M.deliver(events, o)
     return
   end
   play()
+  banner(lines)
   report("done", #lines == 1 and lines[1] or (#events .. " updates: " .. table.concat(lines, "; ")))
 end
 
@@ -232,6 +360,7 @@ function M.ping()
   local lines = { "Review requested: #123 An example pull request (someone)" }
   util.notify(lines[1] .. "\n(This is a test. The terminal status is removed when you open the inbox.)")
   play()
+  banner(lines)
   report("done", lines[1])
   if not M.sound_command() then
     util.notify("No sound: " .. (opts().sound and "the configured sound was not found" or "notify.sound is off") .. ".")
