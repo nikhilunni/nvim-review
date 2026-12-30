@@ -1,0 +1,204 @@
+-- Telling you that something in the inbox needs you: a message in the
+-- editor, a sound, and a status report to the terminal.
+--
+-- The terminal part is the Program Status Protocol (OSC 7501): a program
+-- reports a state, and the terminal shows it wherever it lists its panes, so
+-- the news reaches you while you are looking at something else. "blocked"
+-- with kind "question" is the state for "waiting for the user". The report is
+-- cleared when you next look at the inbox.
+local config = require("nvim-review.config")
+local util = require("nvim-review.util")
+
+local M = {}
+
+local KEEP = 7 * 24 * 3600
+
+---@class NvimReviewEvent
+---@field kind "review_requested"|"new_commits"|"approved"|"changes_requested"|"checks_failed"
+---@field key string     identifies the event for good, so it is announced once
+---@field pr table
+
+local wording = {
+  review_requested = { one = "Review requested", many = "%d new review requests" },
+  new_commits = { one = "New commits since your review", many = "%d pull requests have new commits since your review" },
+  approved = { one = "Approved", many = "%d of your pull requests were approved" },
+  changes_requested = { one = "Changes requested", many = "%d of your pull requests need changes" },
+  checks_failed = { one = "Checks failed", many = "%d of your pull requests have failing checks" },
+}
+local ORDER = { "review_requested", "new_commits", "changes_requested", "approved", "checks_failed" }
+
+local function opts()
+  return config.options.notify or {}
+end
+
+--- One line per kind: a single event names its pull request, several are counted.
+---@param events NvimReviewEvent[]
+---@return string[]
+function M.describe(events)
+  local by_kind = {}
+  for _, event in ipairs(events) do
+    by_kind[event.kind] = by_kind[event.kind] or {}
+    table.insert(by_kind[event.kind], event)
+  end
+  local lines = {}
+  for _, kind in ipairs(ORDER) do
+    local list = by_kind[kind]
+    if list and #list == 1 then
+      local pr = list[1].pr
+      local who = kind == "review_requested" and pr.author and pr.author.login and (" (" .. pr.author.login .. ")") or ""
+      lines[#lines + 1] = ("%s: #%d %s%s"):format(wording[kind].one, pr.number, util.trunc(pr.title or "", 60), who)
+    elseif list then
+      lines[#lines + 1] = wording[kind].many:format(#list)
+    end
+  end
+  return lines
+end
+
+local function notified_path()
+  return vim.fn.stdpath("state") .. "/nvim-review/notified.json"
+end
+
+--- Drop events that are switched off, or that this or another Neovim has
+--- already announced. What is left is recorded as announced. The record is
+--- read from disk every time, so several Neovims polling the same inbox
+--- announce a thing once between them.
+---@param events NvimReviewEvent[]
+function M.fresh(events)
+  local wanted = opts().on or {}
+  local path = notified_path()
+  local seen = {}
+  local fd = io.open(path, "r")
+  if fd then
+    local ok, decoded = pcall(vim.json.decode, fd:read("*a"))
+    fd:close()
+    seen = ok and type(decoded) == "table" and decoded or {}
+  end
+  local now, out = os.time(), {}
+  for key, at in pairs(seen) do
+    if type(at) ~= "number" or now - at > KEEP then
+      seen[key] = nil
+    end
+  end
+  for _, event in ipairs(events) do
+    if wanted[event.kind] ~= false and not seen[event.key] then
+      seen[event.key] = now
+      out[#out + 1] = event
+    end
+  end
+  if #out > 0 then
+    pcall(function()
+      vim.fn.mkdir(vim.fs.dirname(path), "p")
+      local tmp = path .. "." .. vim.uv.os_getpid()
+      local w = assert(io.open(tmp, "w"))
+      w:write(vim.json.encode(next(seen) and seen or vim.empty_dict()))
+      w:close()
+      os.rename(tmp, path)
+    end)
+  end
+  return out
+end
+
+-- ── terminal status ─────────────────────────────────────────────────────
+
+--- Can the terminal take a status report?
+function M.status_supported()
+  local setting = opts().status
+  if setting == false then
+    return false
+  elseif setting == true then
+    return true
+  end
+  -- Rex sets this in every pane. Inside tmux the report would not get through.
+  return vim.env.REX_BLOCK ~= nil and vim.env.TMUX == nil
+end
+
+--- The escape sequence for a report. Text fields travel as base64.
+function M.status_sequence(state, msg)
+  local parts = { "state=" .. state, "app=nvim-review" }
+  if state == "blocked" then
+    parts[#parts + 1] = "kind=question"
+  end
+  if msg and msg ~= "" then
+    parts[#parts + 1] = "title=" .. vim.base64.encode("Reviews")
+    parts[#parts + 1] = "msg=" .. vim.base64.encode(msg)
+  end
+  return "\027]7501;" .. table.concat(parts, ":") .. "\027\\"
+end
+
+local reported = false
+local function report(state, msg)
+  if not M.status_supported() or #vim.api.nvim_list_uis() == 0 then
+    return
+  end
+  pcall(vim.api.nvim_chan_send, vim.v.stderr, M.status_sequence(state, msg))
+  reported = state ~= "idle"
+end
+
+--- You are looking at the inbox: nothing is waiting to be noticed any more.
+function M.seen()
+  if reported then
+    report("idle")
+  end
+end
+
+-- ── sound ───────────────────────────────────────────────────────────────
+
+--- The command that plays the configured sound, or nil.
+function M.sound_command()
+  local sound = opts().sound
+  if not sound or sound == "" then
+    return nil
+  end
+  local is_path = sound:find("/", 1, true) ~= nil
+  if vim.fn.has("mac") == 1 and vim.fn.executable("afplay") == 1 then
+    local path = is_path and vim.fn.expand(sound) or ("/System/Library/Sounds/%s.aiff"):format(sound)
+    return vim.uv.fs_stat(path) and { "afplay", path } or nil
+  elseif is_path and vim.fn.executable("paplay") == 1 then
+    return { "paplay", vim.fn.expand(sound) }
+  elseif vim.fn.executable("canberra-gtk-play") == 1 then
+    return { "canberra-gtk-play", "-i", "message-new-instant" }
+  end
+  return nil
+end
+
+local function play()
+  local cmd = M.sound_command()
+  if cmd then
+    pcall(vim.system, cmd, { detach = true }, function() end)
+  end
+end
+
+-- ── delivery ────────────────────────────────────────────────────────────
+
+--- Announce events found by an inbox check.
+---@param events NvimReviewEvent[]
+---@param o? { quiet?: boolean }  quiet: the inbox is in front of you; skip the sound and the status
+function M.deliver(events, o)
+  if opts().enabled == false or #events == 0 then
+    return
+  end
+  events = M.fresh(events)
+  if #events == 0 then
+    return
+  end
+  local lines = M.describe(events)
+  util.notify(table.concat(lines, "\n"))
+  if o and o.quiet then
+    return
+  end
+  play()
+  report("blocked", #lines == 1 and lines[1] or (#events .. " updates: " .. table.concat(lines, "; ")))
+end
+
+--- Send a sample through every channel, to hear and see what it is like.
+function M.ping()
+  local lines = { "Review requested: #123 An example pull request (someone)" }
+  util.notify(lines[1] .. "\n(This is a test. The terminal status clears when you open the inbox.)")
+  play()
+  report("blocked", lines[1])
+  if not M.sound_command() then
+    util.notify("No sound: " .. (opts().sound and "the configured sound was not found" or "notify.sound is off") .. ".")
+  end
+end
+
+return M

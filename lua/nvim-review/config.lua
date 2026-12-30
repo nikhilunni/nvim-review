@@ -34,6 +34,28 @@ M.defaults = {
     days = 7,    -- delete a disk entry this long after it was last written
     max_mb = 50, -- and the oldest entries beyond this size
   },
+  -- News from the inbox check: someone asked for your review, a pull request
+  -- you reviewed got new commits, one of yours was approved, and so on.
+  notify = {
+    enabled = true,
+    -- A macOS system sound by name (Glass, Tink, Pop, Ping, Hero, Purr, …),
+    -- or the path of a sound file. false: silent.
+    sound = "Glass",
+    -- Report to the terminal with the Program Status Protocol (OSC 7501), so
+    -- the pane shows that something is waiting. "auto": when the terminal is
+    -- known to support it.
+    status = "auto",
+    -- Keep checking after you leave the inbox (about 30 points an hour).
+    -- false: only while the inbox is on screen.
+    background = true,
+    on = {
+      review_requested = true,
+      new_commits = true, -- on a pull request you have reviewed
+      approved = true, -- one of yours
+      changes_requested = true, -- one of yours
+      checks_failed = true, -- one of yours
+    },
+  },
   -- After submitting a review: "inbox" closes the pull request and returns
   -- to the inbox, "stay" keeps it open.
   after_submit = "inbox",

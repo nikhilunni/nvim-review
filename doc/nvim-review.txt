@@ -8,6 +8,7 @@ CONTENTS                                                         *nvim-review*
   Screens ................. |nvim-review-screens|
   Keys .................... |nvim-review-keys|
   Options ................. |nvim-review-options|
+  Notifications ........... |nvim-review-notifications|
   Requests to GitHub ...... |nvim-review-requests|
   Highlights .............. |nvim-review-highlights|
   Troubleshooting ......... |nvim-review-troubleshooting|
@@ -40,6 +41,7 @@ Lua: >lua
   require("nvim-review").inbox()
   require("nvim-review").open("owner/name#123", "diff")  -- or "overview"
 <
+:Review ping            Send a sample notification.
 :Review log             Open the plugin's log: every message it has shown,
                         and a traceback for any internal error. Kept at
                         stdpath("log")/nvim-review.log, restarted at 256 KB.
@@ -199,6 +201,41 @@ keymaps             Per screen (inbox, overview, diff, file): action name to
                       keymaps = { diff = { reviewed = "v", next_hunk = "]h" } }
 <
 ==============================================================================
+NOTIFICATIONS                                      *nvim-review-notifications*
+
+Each inbox check looks for news and announces each event once:
+
+  review_requested    someone asked for your review, or asked again after
+                      new commits
+  new_commits         a pull request you reviewed got new commits
+  approved            one of your pull requests was approved
+  changes_requested   one of yours had changes requested
+  checks_failed       the checks on one of yours started failing
+
+An announcement is a message in the editor, a sound, and a report to the
+terminal with the Program Status Protocol (OSC 7501) where the terminal
+supports it, so that the pane shows something is waiting while you work
+elsewhere. The report is cleared when you next look at the inbox. Nothing is
+announced on a first load. While the inbox is in front of you only the message
+is shown.
+
+With notifications on, the inbox check keeps running after you leave the
+inbox, in any Neovim where the inbox has been opened. Several Neovims announce
+an event once between them.
+
+Options, with defaults: >lua
+  notify = {
+    enabled = true,
+    sound = "Glass",    -- macOS system sound name, a sound file, or false
+    status = "auto",    -- terminal status: "auto", true or false
+    background = true,  -- false: check only while the inbox is on screen
+    on = { review_requested = true, new_commits = true, approved = true,
+           changes_requested = true, checks_failed = true },
+  }
+<
+`:Review ping` sends a sample through every channel.
+
+==============================================================================
 REQUESTS TO GITHUB                                      *nvim-review-requests*
 
 GitHub allows 5,000 points an hour; `:checkhealth nvim-review` shows what is
@@ -209,8 +246,8 @@ One request (one point) asks which pull requests are in each list and for a
 fingerprint of every row already held: last update, head commit, checks,
 review decision, read state. Rows that are new, or whose fingerprint moved,
 are then read in full; so is any row not read in full for 30 minutes. This
-runs every `cache.inbox` seconds while the inbox is on screen and Neovim has
-focus. R reads every row again. The inbox is saved to disk per scope, so a new
+runs every `cache.inbox` seconds: in the background when notifications are on,
+otherwise only while the inbox is on screen and Neovim has focus. R reads every row again. The inbox is saved to disk per scope, so a new
 Neovim shows it at once and asks only what changed; a saved inbox is ignored
 when it is over a day old or `gh` is logged in as someone else.
 

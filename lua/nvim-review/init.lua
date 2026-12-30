@@ -139,6 +139,9 @@ function M.command(args)
     M.clean()
   elseif arg == "restart" then
     M.restart()
+  elseif arg == "ping" then
+    ensure()
+    require("nvim-review.notify").ping()
   elseif arg == "log" then
     local path = require("nvim-review.util").log_path()
     if not vim.uv.fs_stat(path) then

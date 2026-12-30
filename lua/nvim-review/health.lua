@@ -62,6 +62,17 @@ function M.check()
     end
   end
 
+  local notify = require("nvim-review.notify")
+  local nopts = require("nvim-review.config").options.notify or {}
+  if nopts.enabled == false then
+    health.info("Notifications: off")
+  else
+    local sound = notify.sound_command()
+    health.ok(("Notifications: on. Sound: %s. Terminal status (OSC 7501): %s. :Review ping tries them."):format(
+      sound and table.concat(sound, " ") or (nopts.sound and "not available here" or "off"),
+      notify.status_supported() and "yes" or "not in this terminal"))
+  end
+
   local on, why = require("nvim-review.ui.avatar_image").describe()
   if on then
     health.ok("Author pictures: on")

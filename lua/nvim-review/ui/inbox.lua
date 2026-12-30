@@ -451,6 +451,77 @@ local function show(snap)
   state.data, state.as_of, state.error, state.partial = data, snap.at, nil, nil
 end
 
+--- What matters about each row for telling what is new, copied out before a
+--- check: the check updates rows in place.
+local function summarize(snap)
+  local out = { viewer = snap.viewer, rows = {}, waiting = {}, mine = {}, reviewed = {} }
+  for id, pr in pairs(snap.prs) do
+    out.rows[id] = { head = pr.headRefOid, decision = model.review_state(pr), checks = model.checks_state(pr) }
+  end
+  for _, key in ipairs({ "direct", "team" }) do
+    for _, id in ipairs(snap.order[key] or {}) do
+      out.waiting[id] = true
+    end
+  end
+  for _, id in ipairs(snap.order.mine or {}) do
+    out.mine[id] = true
+  end
+  for _, id in ipairs(snap.order.reviewed or {}) do
+    out.reviewed[id] = true
+  end
+  return out
+end
+
+--- What happened between two checks that you would want to be told about.
+---@param before table  summarize() of the snapshot before the check
+---@param snap NvimReviewInboxSnapshot
+---@return NvimReviewEvent[]
+function M.changes(before, snap)
+  local events = {}
+  if not before or before.viewer ~= snap.viewer then
+    return events
+  end
+  local function add(kind, pr, detail)
+    events[#events + 1] = { kind = kind, pr = pr, key = table.concat({ kind, pr.id, detail or "" }, ":") }
+  end
+  local waiting = {}
+  for _, key in ipairs({ "direct", "team" }) do
+    for _, id in ipairs(snap.order[key] or {}) do
+      local pr = snap.prs[id]
+      if pr and not waiting[id] then
+        waiting[id] = true
+        if not before.waiting[id] then
+          -- Asked again after new commits counts as a new request.
+          add("review_requested", pr, pr.headRefOid)
+        end
+      end
+    end
+  end
+  for _, id in ipairs(snap.order.reviewed or {}) do
+    local pr, was = snap.prs[id], before.rows[id]
+    local mine = pr and pr.viewerLatestReview
+    if pr and was and before.reviewed[id] and not waiting[id] and was.head ~= pr.headRefOid
+      and mine and mine.commit and mine.commit.oid ~= pr.headRefOid then
+      add("new_commits", pr, pr.headRefOid)
+    end
+  end
+  for _, id in ipairs(snap.order.mine or {}) do
+    local pr, was = snap.prs[id], before.rows[id]
+    if pr and was and before.mine[id] then
+      local decision, checks = model.review_state(pr), model.checks_state(pr)
+      if decision ~= was.decision and decision == "approved" then
+        add("approved", pr, pr.headRefOid)
+      elseif decision ~= was.decision and decision == "changes" then
+        add("changes_requested", pr, pr.headRefOid)
+      end
+      if checks == "FAILURE" and was.checks ~= "FAILURE" then
+        add("checks_failed", pr, pr.headRefOid)
+      end
+    end
+  end
+  return events
+end
+
 --- Bring a snapshot up to date. One request says who is in each list and
 --- gives a fingerprint of every row already held; rows that are new, or whose
 --- fingerprint moved, are then read in full. With nothing held (first run,
@@ -582,10 +653,14 @@ function M.refresh(opts)
       M.refresh({ force = true })
     end
   end
+  local before = old and summarize(old) or nil
   async.run(function()
     local snap = M.sync(repo, old, opts.force)
     cache.put("inbox", key, snap)
     cache.save("inbox", key, snap)
+    local in_front = state.buf ~= nil and vim.api.nvim_buf_is_valid(state.buf)
+      and vim.api.nvim_get_current_buf() == state.buf and M.focused()
+    require("nvim-review.notify").deliver(M.changes(before, snap), { quiet = in_front })
     -- The scope may have been switched while this was running.
     if scope_key(state.repo, config.options.inbox.limit) == key then
       show(snap)
@@ -712,6 +787,9 @@ end
 -- Neovim has focus: nobody is looking otherwise.
 local timer
 local focused = true
+function M.focused()
+  return focused
+end
 local function on_screen()
   return state.buf ~= nil and vim.api.nvim_buf_is_valid(state.buf) and vim.fn.bufwinid(state.buf) ~= -1
 end
@@ -731,6 +809,7 @@ local function watch()
     group = group,
     buffer = state.buf,
     callback = function()
+      require("nvim-review.notify").seen()
       M.refresh({ auto = true })
     end,
   })
@@ -748,7 +827,11 @@ local function watch()
       end
       return
     end
-    if focused and on_screen() then
+    -- With notifications on, keep checking wherever you are: that is the
+    -- point of them. Otherwise only while the inbox is in front of you.
+    local notify = config.options.notify or {}
+    local background = notify.enabled ~= false and notify.background ~= false
+    if background or (focused and on_screen()) then
       M.refresh({ auto = true, poll = true })
     end
   end))

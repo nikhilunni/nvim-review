@@ -44,6 +44,7 @@ No `setup()` call is needed. Then:
 :Review <url>           " a pull request URL
 :Review clean           " remove worktrees that are no longer in use, and saved responses
 :Review restart         " reload the plugin's code and reopen what was open
+:Review ping            " try out a notification: message, sound and terminal status
 :Review log             " every message the plugin has shown, with details of any error
 ```
 
@@ -184,6 +185,33 @@ require("nvim-review").setup({
 to a key, or to `false` to remove it. Action names are the first column of each screen's
 table in the source (`lua/nvim-review/ui/*.lua`).
 
+## Notifications
+
+Each inbox check also looks for news, and tells you once per event:
+
+- someone asked for your review (or asked again after new commits)
+- a pull request you reviewed got new commits
+- one of your pull requests was approved, had changes requested, or its checks started failing
+
+You get a message in the editor, a sound, and, in terminals that support the Program Status
+Protocol (OSC 7501, such as Rex), a status on the pane saying something is waiting, so it
+reaches you while you are working elsewhere. The status clears when you next look at the inbox.
+
+With notifications on, the check keeps running after you leave the inbox (about 30 points an
+hour), in any Neovim where the inbox has been opened. Several Neovims announce an event once
+between them. `:Review ping` sends a sample.
+
+```lua
+notify = {
+  enabled = true,
+  sound = "Glass",     -- a macOS system sound by name, a sound file's path, or false
+  status = "auto",     -- terminal status report: "auto", true or false
+  background = true,   -- false: check only while the inbox is on screen
+  on = { review_requested = true, new_commits = true, approved = true,
+         changes_requested = true, checks_failed = true },
+},
+```
+
 ## Requests to GitHub
 
 The plugin is careful with your API rate limit (5,000 points an hour). `:checkhealth nvim-review`
@@ -192,9 +220,9 @@ shows what is left.
 **The inbox checks for changes instead of reloading.** One request, costing one point, asks
 GitHub which pull requests are in each list and for a fingerprint of every row already held
 (last update, head commit, checks, review decision, read state). Only rows that are new or
-whose fingerprint moved are then read in full. While the inbox is on screen and Neovim has
-focus this runs every two minutes (`cache.inbox`), so it stays current for about 30 points an
-hour. `R` reads every row again.
+whose fingerprint moved are then read in full. This runs every two minutes (`cache.inbox`), about 30 points an hour: in the
+background when notifications are on, otherwise only while the inbox is on screen and Neovim
+has focus. `R` reads every row again.
 
 **What is kept, and for how long**
 
