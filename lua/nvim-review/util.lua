@@ -222,7 +222,33 @@ local function stock_notify()
   return info and info.source:find("vim/_editor.lua", 1, true) ~= nil
 end
 
+--- Where the plugin's messages are kept: `:Review log` opens it.
+function M.log_path()
+  return vim.fn.stdpath("log") .. "/nvim-review.log"
+end
+
+local LOG_MAX = 256 * 1024
+
+--- Append a line to the log. Every message the plugin shows goes here too,
+--- because one shown in a corner note is gone once it fades. The file is
+--- started afresh (keeping one old copy) when it passes 256 KB.
+function M.log(level, msg)
+  pcall(function()
+    local path = M.log_path()
+    local stat = vim.uv.fs_stat(path)
+    if stat and stat.size > LOG_MAX then
+      os.rename(path, path .. ".1")
+    end
+    local fd = assert(io.open(path, "a"))
+    fd:write(("%s %-5s %s\n"):format(os.date("%Y-%m-%d %H:%M:%S"), level, (tostring(msg):gsub("\n", "\n      "))))
+    fd:close()
+  end)
+end
+
+local level_names = { [vim.log.levels.ERROR] = "ERROR", [vim.log.levels.WARN] = "WARN" }
+
 function M.notify(msg, level)
+  M.log(level_names[level] or "INFO", msg)
   vim.schedule(function()
     level = level or vim.log.levels.INFO
     local text = "nvim-review: " .. msg

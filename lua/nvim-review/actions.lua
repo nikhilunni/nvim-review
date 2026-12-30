@@ -181,15 +181,26 @@ local function do_submit(s, event, body)
     end)
     return
   end
-  -- The review is done: leave the pull request and go back to the inbox.
   async.run(function()
     mutations.submit_review(s, event, body)
     s.pending_review = nil
     done()
-    s:close()
-    -- The inbox moves the pull request itself; no need to ask GitHub again.
-    require("nvim-review.ui.inbox").note_review(s.pr, event, s.viewer)
-    require("nvim-review.ui.inbox").open()
+    -- The review is on GitHub. Whatever happens from here on is tidying up,
+    -- and must not be reported as a failure to submit.
+    local ok, err = xpcall(function()
+      local inbox = require("nvim-review.ui.inbox")
+      -- The inbox moves the pull request itself; no need to ask GitHub again.
+      inbox.note_review(s.pr, event, s.viewer)
+      -- Show the inbox first, then close: if anything goes wrong you are
+      -- still somewhere sensible.
+      inbox.open()
+      s:close()
+      inbox.open()
+    end, debug.traceback)
+    if not ok then
+      util.log("ERROR", err)
+      util.warn("Your review was submitted, but going back to the inbox failed. :Review opens it; :Review log has the details.")
+    end
   end, function(err)
     util.err(("Could not submit the review: %s"):format(err))
     s:refresh()

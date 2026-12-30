@@ -44,6 +44,7 @@ No `setup()` call is needed. Then:
 :Review <url>           " a pull request URL
 :Review clean           " remove worktrees that are no longer in use, and saved responses
 :Review restart         " reload the plugin's code and reopen what was open
+:Review log             " every message the plugin has shown, with details of any error
 ```
 
 ## How it works

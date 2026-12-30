@@ -40,6 +40,10 @@ Lua: >lua
   require("nvim-review").inbox()
   require("nvim-review").open("owner/name#123", "diff")  -- or "overview"
 <
+:Review log             Open the plugin's log: every message it has shown,
+                        and a traceback for any internal error. Kept at
+                        stdpath("log")/nvim-review.log, restarted at 256 KB.
+
 ==============================================================================
 SCREENS                                                  *nvim-review-screens*
 

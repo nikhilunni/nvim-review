@@ -9,6 +9,13 @@ local function report(msg)
   end)
 end
 
+--- Write a failure and where it happened to the plugin's log.
+local function record(co, msg)
+  pcall(function()
+    require("nvim-review.util").log("ERROR", debug.traceback(co, msg))
+  end)
+end
+
 --- Run `fn` as a coroutine. Errors go to `on_err` (default: a notification).
 ---@param fn fun()
 ---@param on_err? fun(err: string)
@@ -18,6 +25,10 @@ function M.run(fn, on_err)
     local ok, err = coroutine.resume(co, ...)
     if not ok then
       local msg = type(err) == "string" and err or vim.inspect(err)
+      -- A Lua error (it names a file and line) is a bug: keep its traceback.
+      if msg:find("%.lua:%d+:") then
+        record(co, msg)
+      end
       local handler = on_err or report
       handler(msg)
     end

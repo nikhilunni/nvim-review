@@ -877,8 +877,18 @@ local function actions()
   }
 end
 
+--- Take the inbox off the screen without disturbing anything beside it.
 function M.close()
-  if #vim.api.nvim_list_tabpages() > 1 then
+  local others = 0
+  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    if win ~= vim.api.nvim_get_current_win() and vim.api.nvim_win_get_config(win).relative == "" then
+      others = others + 1
+    end
+  end
+  if others > 0 then
+    -- The tab holds other windows (a file tree, say): leave them be.
+    vim.cmd("enew")
+  elseif #vim.api.nvim_list_tabpages() > 1 then
     vim.cmd("tabclose")
   else
     vim.cmd("enew")

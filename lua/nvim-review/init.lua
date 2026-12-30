@@ -139,6 +139,15 @@ function M.command(args)
     M.clean()
   elseif arg == "restart" then
     M.restart()
+  elseif arg == "log" then
+    local path = require("nvim-review.util").log_path()
+    if not vim.uv.fs_stat(path) then
+      require("nvim-review.util").notify("Nothing has been logged yet.")
+      return
+    end
+    vim.cmd("botright split " .. vim.fn.fnameescape(path))
+    vim.bo.readonly, vim.bo.modifiable = true, false
+    vim.cmd("normal! G")
   else
     M.open(arg)
   end

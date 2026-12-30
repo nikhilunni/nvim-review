@@ -10,7 +10,7 @@ end, {
   complete = function(lead)
     return vim.tbl_filter(function(word)
       return word:find(lead, 1, true) == 1
-    end, { "inbox", "clean", "restart" })
+    end, { "inbox", "clean", "restart", "log" })
   end,
-  desc = "Review pull requests: no argument opens the inbox; a number, owner/name#number or URL opens one; `clean` removes unused worktrees; `restart` reloads the plugin",
+  desc = "Review pull requests: no argument opens the inbox; a number, owner/name#number or URL opens one; `clean` removes unused worktrees; `restart` reloads the plugin; `log` shows its messages",
 })
