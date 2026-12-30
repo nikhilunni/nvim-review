@@ -214,8 +214,10 @@ Each inbox check looks for news and announces each event once:
 
 An announcement is a message in the editor, a sound, and a report to the
 terminal with the Program Status Protocol (OSC 7501) where the terminal
-supports it, so that the pane shows something is waiting while you work
-elsewhere. The report is cleared when you next look at the inbox. Nothing is
+supports it, so that the pane shows there is something you have not seen
+while you work elsewhere. The state reported is "done", in a record of the
+plugin's own (id "nvim-review"); it is removed when you next look at the
+inbox and when Neovim exits. Nothing is
 announced on a first load. While the inbox is in front of you only the message
 is shown.
 

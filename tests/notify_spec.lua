@@ -89,8 +89,23 @@ describe("notifications", function()
   end)
 
   it("builds the terminal status report", function()
-    eq("\027]7501;state=idle:app=nvim-review\027\\", notify.status_sequence("idle"))
-    eq("\027]7501;state=blocked:app=nvim-review:kind=question:title=UmV2aWV3cw==:msg=" .. vim.base64.encode("Review requested: #2 pr 2") .. "\027\\",
-      notify.status_sequence("blocked", "Review requested: #2 pr 2"))
+    eq("\027]7501;state=clear:id=nvim-review\027\\", notify.status_sequence("clear"))
+    eq("\027]7501;state=done:id=nvim-review:app=nvim-review:title=UmV2aWV3cw==:msg=" .. vim.base64.encode("Review requested: #2 pr 2") .. "\027\\",
+      notify.status_sequence("done", "Review requested: #2 pr 2"))
+  end)
+
+  it("keeps a report within what the protocol allows", function()
+    -- One line, no control characters, and well under the size limits.
+    local seq = notify.status_sequence("done", "tab\there\nnew line " .. string.rep("é", 600))
+    local text = vim.base64.decode(seq:match("msg=([A-Za-z0-9+/=]+)"))
+    eq(nil, text:find("%c"))
+    eq(true, vim.startswith(text, "tab here new line "))
+    eq(true, #text <= 400)
+    eq(true, #seq < 4096)
+    eq(true, pcall(vim.str_utfindex, text, "utf-8"), "not cut in the middle of a character")
+    -- Every value uses only the characters a value may contain.
+    for value in seq:sub(8, -3):gmatch("=([^:]*)") do
+      eq(nil, value:find("[^A-Za-z0-9_.,+/=-]"))
+    end
   end)
 end)

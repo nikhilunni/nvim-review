@@ -1,11 +1,18 @@
 -- Telling you that something in the inbox needs you: a message in the
 -- editor, a sound, and a status report to the terminal.
 --
--- The terminal part is the Program Status Protocol (OSC 7501): a program
--- reports a state, and the terminal shows it wherever it lists its panes, so
--- the news reaches you while you are looking at something else. "blocked"
--- with kind "question" is the state for "waiting for the user". The report is
--- cleared when you next look at the inbox.
+-- The terminal part is the Program Status Protocol (OSC 7501, revision 0.4):
+-- a program reports a state and the terminal shows it wherever it lists its
+-- panes, so the news reaches you while you are looking at something else.
+--
+--   * The state used is "done": a result is ready and the user has not seen
+--     it. ("blocked" means the program cannot continue until the user acts,
+--     which is not true here.)
+--   * Reports go to a record of the plugin's own (id "nvim-review"), so the
+--     terminal's root record is left to whatever else runs in this pane.
+--   * A report replaces its record, so every one carries app, title and msg.
+--   * The record is removed with "clear" when you next look at the inbox,
+--     and when Neovim exits: a "done" record outlives the program otherwise.
 local config = require("nvim-review.config")
 local util = require("nvim-review.util")
 
@@ -108,19 +115,40 @@ function M.status_supported()
   elseif setting == true then
     return true
   end
-  -- Rex sets this in every pane. Inside tmux the report would not get through.
+  -- Rex sets this in every pane. The protocol lets a program ask the terminal,
+  -- but reading the answer from inside Neovim is not dependable, so this goes
+  -- by the terminal's identity; `status = true` sends the reports anywhere
+  -- (terminals ignore sequences they do not know). tmux would swallow them.
   return vim.env.REX_BLOCK ~= nil and vim.env.TMUX == nil
 end
 
---- The escape sequence for a report. Text fields travel as base64.
-function M.status_sequence(state, msg)
-  local parts = { "state=" .. state, "app=nvim-review" }
-  if state == "blocked" then
-    parts[#parts + 1] = "kind=question"
+local RECORD = "nvim-review"
+
+--- Text for a msg or title: one line, no control characters, within the
+--- protocol's size limit (in bytes, before encoding).
+local function plain(text, limit)
+  text = text:gsub("\194[\128-\159]", " "):gsub("%c", " "):gsub("%s+", " ")
+  if #text > limit then
+    -- Cut on a character boundary.
+    local cut = limit - 3
+    while cut > 0 and text:byte(cut + 1) and text:byte(cut + 1) >= 128 and text:byte(cut + 1) < 192 do
+      cut = cut - 1
+    end
+    text = text:sub(1, cut) .. "…"
   end
-  if msg and msg ~= "" then
-    parts[#parts + 1] = "title=" .. vim.base64.encode("Reviews")
-    parts[#parts + 1] = "msg=" .. vim.base64.encode(msg)
+  return text
+end
+
+--- The escape sequence for a report: pairs of key=value joined by colons,
+--- with text fields as base64. `state` "clear" removes the record.
+function M.status_sequence(state, msg)
+  local parts = { "state=" .. state, "id=" .. RECORD }
+  if state ~= "clear" then
+    parts[#parts + 1] = "app=nvim-review"
+    if msg and msg ~= "" then
+      parts[#parts + 1] = "title=" .. vim.base64.encode("Reviews")
+      parts[#parts + 1] = "msg=" .. vim.base64.encode(plain(msg, 400))
+    end
   end
   return "\027]7501;" .. table.concat(parts, ":") .. "\027\\"
 end
@@ -131,13 +159,22 @@ local function report(state, msg)
     return
   end
   pcall(vim.api.nvim_chan_send, vim.v.stderr, M.status_sequence(state, msg))
-  reported = state ~= "idle"
+  if state ~= "clear" and not reported then
+    -- Do not leave the record behind when Neovim goes.
+    vim.api.nvim_create_autocmd("VimLeavePre", {
+      group = vim.api.nvim_create_augroup("nvim-review-status", { clear = true }),
+      callback = function()
+        pcall(vim.api.nvim_chan_send, vim.v.stderr, M.status_sequence("clear"))
+      end,
+    })
+  end
+  reported = state ~= "clear"
 end
 
 --- You are looking at the inbox: nothing is waiting to be noticed any more.
 function M.seen()
   if reported then
-    report("idle")
+    report("clear")
   end
 end
 
@@ -187,15 +224,15 @@ function M.deliver(events, o)
     return
   end
   play()
-  report("blocked", #lines == 1 and lines[1] or (#events .. " updates: " .. table.concat(lines, "; ")))
+  report("done", #lines == 1 and lines[1] or (#events .. " updates: " .. table.concat(lines, "; ")))
 end
 
 --- Send a sample through every channel, to hear and see what it is like.
 function M.ping()
   local lines = { "Review requested: #123 An example pull request (someone)" }
-  util.notify(lines[1] .. "\n(This is a test. The terminal status clears when you open the inbox.)")
+  util.notify(lines[1] .. "\n(This is a test. The terminal status is removed when you open the inbox.)")
   play()
-  report("blocked", lines[1])
+  report("done", lines[1])
   if not M.sound_command() then
     util.notify("No sound: " .. (opts().sound and "the configured sound was not found" or "notify.sound is off") .. ".")
   end

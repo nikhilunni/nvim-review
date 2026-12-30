@@ -194,8 +194,9 @@ Each inbox check also looks for news, and tells you once per event:
 - one of your pull requests was approved, had changes requested, or its checks started failing
 
 You get a message in the editor, a sound, and, in terminals that support the Program Status
-Protocol (OSC 7501, such as Rex), a status on the pane saying something is waiting, so it
-reaches you while you are working elsewhere. The status clears when you next look at the inbox.
+Protocol (OSC 7501, such as Rex), a status on the pane ("done": a result you have not seen yet), so it
+reaches you while you are working elsewhere. It is removed when you next look at the inbox, and
+when Neovim exits.
 
 With notifications on, the check keeps running after you leave the inbox (about 30 points an
 hour), in any Neovim where the inbox has been opened. Several Neovims announce an event once
