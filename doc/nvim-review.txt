@@ -29,6 +29,10 @@ COMMANDS                                                *nvim-review-commands*
 :Review {owner}/{name}#{number}
 :Review {url}           Open any pull request.
 :Review clean           Remove pull request worktrees that are not in use.
+:Review restart         Load the plugin's code afresh (after an update, or
+                        while working on it) and reopen the inbox and the
+                        pull requests that were open. Folds, cursor positions
+                        and comment text not yet added to a review are lost.
 
 Lua: >lua
   require("nvim-review").inbox()

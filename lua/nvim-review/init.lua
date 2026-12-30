@@ -74,6 +74,60 @@ function M.clean()
     kept > 0 and (", kept " .. kept .. " (in use, or could not be removed)") or ""))
 end
 
+--- Load the plugin's code afresh and reopen what was open: the pull requests
+--- (each on the screen it was showing) and the inbox. Folds, cursor positions
+--- and comment text not yet added to a review are not carried over.
+function M.restart()
+  local session = require("nvim-review.session")
+  local inbox = require("nvim-review.ui.inbox")
+  local user = require("nvim-review.config").user
+  local current = session.current()
+  local had_inbox = inbox.state.buf ~= nil and vim.api.nvim_buf_is_valid(inbox.state.buf)
+  local on_inbox = had_inbox and vim.api.nvim_get_current_buf() == inbox.state.buf
+
+  local open = {}
+  for _, s in pairs(session.sessions) do
+    open[#open + 1] = {
+      target = ("%s/%s#%d"):format(s.owner, s.name, s.number),
+      view = s.view == "diff" and "diff" or "overview",
+      current = s == current,
+    }
+  end
+  table.sort(open, function(a, b)
+    return (a.current and 1 or 0) < (b.current and 1 or 0)
+  end)
+  for _, s in pairs(vim.tbl_values(session.sessions)) do
+    pcall(s.close, s)
+  end
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_get_name(buf):match("^review://") then
+      pcall(vim.api.nvim_buf_delete, buf, { force = true })
+    end
+  end
+  for name in pairs(package.loaded) do
+    if name == "nvim-review" or name:match("^nvim%-review%.") then
+      package.loaded[name] = nil
+    end
+  end
+
+  -- From here on, everything is the new code.
+  local fresh = require("nvim-review")
+  if user then
+    fresh.setup(user)
+  end
+  if had_inbox then
+    fresh.inbox()
+  end
+  for _, item in ipairs(open) do
+    fresh.open(item.target, item.view)
+  end
+  if on_inbox then
+    fresh.inbox()
+  end
+  require("nvim-review.util").notify(("Restarted%s."):format(
+    #open > 0 and (", reopened " .. #open .. " pull request" .. (#open == 1 and "" or "s")) or ""))
+end
+
 --- :Review command entry point.
 function M.command(args)
   local arg = vim.trim(args or "")
@@ -81,6 +135,8 @@ function M.command(args)
     M.inbox()
   elseif arg == "clean" then
     M.clean()
+  elseif arg == "restart" then
+    M.restart()
   else
     M.open(arg)
   end

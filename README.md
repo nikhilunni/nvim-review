@@ -43,6 +43,7 @@ No `setup()` call is needed. Then:
 :Review owner/name#123  " any pull request
 :Review <url>           " a pull request URL
 :Review clean           " remove worktrees that are no longer in use
+:Review restart         " reload the plugin's code and reopen what was open
 ```
 
 ## How it works
