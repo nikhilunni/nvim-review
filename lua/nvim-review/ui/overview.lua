@@ -292,12 +292,15 @@ function M.render(s)
   })
   rule(doc, width)
 
+  if s.preview and not s.loaded and not s.error then
+    doc:add({ { (" As of %s ago. Checking for changes…"):format(util.ago(os.date("!%Y-%m-%dT%H:%M:%SZ", s.preview))), "NvimReviewDim" } })
+  end
   if s.error and not s.loaded then
     for _, l in ipairs(util.wrap(s.error, width - 4)) do
       doc:add({ { " " .. l, "NvimReviewErr" } })
     end
     doc:add({ { " Press R to try again.", "NvimReviewDim" } })
-  elseif not s.loaded then
+  elseif not s.loaded and not s.preview then
     doc:add({ { " Loading…", "NvimReviewDim" } })
   else
     stack_section(doc, s, width)

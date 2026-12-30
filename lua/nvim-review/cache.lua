@@ -1,16 +1,20 @@
--- What is remembered between requests to GitHub, and for how long.
+-- What is remembered between requests to GitHub, where, and for how long.
 --
---   kind      key                                   kept for
---   inbox     host + search text + row limit        `cache.inbox` seconds in memory;
---                                                   on disk as a placeholder for the
---                                                   next start (always re-checked)
---   stack     host + repository + number + the      `cache.stack` seconds in memory
---             pull request's two branch names
---   behind    host + repository + the two commit    for good, in memory: the answer for
---             ids being compared                    a pair of commits never changes
+--   kind     key                                    memory            disk
+--   inbox    host + scope + row limit               `cache.inbox` s   yes: lets the next start check for
+--                                                                     changes instead of loading it all
+--   pr       host + repository + number             (the session)     yes: painted at once on reopening,
+--                                                                     then checked against GitHub
+--   stack    host + repository + number + the       `cache.stack` s   no
+--            pull request's two branch names
+--   behind   host + repository + the two commit     for good          yes: the answer for a pair of
+--            ids being compared                                       commits never changes
 --
--- A pull request's own data (description, checks, threads) is never served
--- from here: it is what a review is about and it changes under you.
+-- Disk entries live under stdpath("cache")/nvim-review/responses, one file
+-- each, readable only by the user. A file is deleted `cache.days` days after
+-- it was last written, and the oldest go first when the directory passes
+-- `cache.max_mb`. A pull request's file is deleted when it is seen merged or
+-- closed.
 local config = require("nvim-review.config")
 
 local M = {}
@@ -18,7 +22,10 @@ local M = {}
 ---@type table<string, table<string, { at: number, value: any }>>
 local memory = {}
 
-local DISK_RETENTION = 7 * 24 * 3600
+local function disk_opts()
+  local opts = config.options.cache or {}
+  return opts.disk ~= false, (tonumber(opts.days) or 7) * 24 * 3600, (tonumber(opts.max_mb) or 50) * 1024 * 1024
+end
 
 local function now()
   return os.time()
@@ -40,7 +47,7 @@ function M.get(kind, key)
     return nil
   end
   local ttl = M.ttl(kind)
-  local age = now() - entry.at
+  local age = math.max(0, now() - entry.at)
   if ttl and age >= ttl then
     return nil
   end
@@ -87,30 +94,75 @@ local function file_for(kind, key)
   return ("%s/%s-%s.json"):format(dir(), kind, vim.fn.sha256(key):sub(1, 24))
 end
 
---- Remove files nobody has written for a week.
+--- Delete files past their age, then the oldest until the directory fits.
+--- Runs once per session, on the first write.
 local pruned = false
-local function prune()
-  if pruned then
+function M.prune(force)
+  if pruned and not force then
     return
   end
   pruned = true
-  local limit = now() - DISK_RETENTION
+  local _, retention, max_bytes = disk_opts()
+  local limit = now() - retention
+  local files, total = {}, 0
   for name, kind in vim.fs.dir(dir()) do
     if kind == "file" then
       local path = dir() .. "/" .. name
       local stat = vim.uv.fs_stat(path)
-      if stat and stat.mtime.sec < limit then
+      if stat and (stat.mtime.sec < limit or name:match("%.tmp$")) then
         os.remove(path)
+      elseif stat then
+        files[#files + 1] = { path = path, at = stat.mtime.sec, size = stat.size }
+        total = total + stat.size
       end
     end
   end
+  table.sort(files, function(a, b)
+    return a.at < b.at
+  end)
+  for _, file in ipairs(files) do
+    if total <= max_bytes then
+      break
+    end
+    os.remove(file.path)
+    total = total - file.size
+  end
+end
+
+--- Delete one entry from disk.
+function M.remove(kind, key)
+  os.remove(file_for(kind, key))
+end
+
+--- Delete everything on disk and in memory. Returns the number of files removed.
+function M.wipe()
+  memory = {}
+  local count = 0
+  for name, kind in vim.fs.dir(dir()) do
+    if kind == "file" and os.remove(dir() .. "/" .. name) then
+      count = count + 1
+    end
+  end
+  return count
+end
+
+--- Every value of a kind held in memory, whatever its age.
+function M.each(kind)
+  local out = {}
+  for key, entry in pairs(memory[kind] or {}) do
+    out[key] = entry.value
+  end
+  return out
 end
 
 --- Write a value to disk. Failures are ignored: this is only a convenience.
 function M.save(kind, key, value)
+  if not disk_opts() then
+    return
+  end
   pcall(function()
     vim.fn.mkdir(dir(), "p")
-    prune()
+    M.prune()
     local path = file_for(kind, key)
     local tmp = path .. ".tmp"
     local fd = assert(io.open(tmp, "w"))
@@ -124,6 +176,10 @@ end
 
 --- Read a value written by an earlier session: value, age in seconds.
 function M.load(kind, key)
+  if not disk_opts() then
+    return nil
+  end
+  local _, retention = disk_opts()
   local ok, value, age = pcall(function()
     local fd = io.open(file_for(kind, key), "r")
     if not fd then
@@ -132,7 +188,7 @@ function M.load(kind, key)
     local text = fd:read("*a")
     fd:close()
     local decoded = vim.json.decode(text, { luanil = { object = true, array = true } })
-    if type(decoded) ~= "table" or decoded.key ~= key or now() - decoded.at > DISK_RETENTION then
+    if type(decoded) ~= "table" or decoded.key ~= key or now() - decoded.at > retention then
       return nil
     end
     return decoded.value, now() - decoded.at

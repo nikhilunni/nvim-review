@@ -87,8 +87,37 @@ function Session:fetch()
     end
   end
   self.loaded = true
+  self.preview = nil
   self.error = nil
   self:load_behind()
+  self:remember()
+end
+
+function Session:disk_key()
+  return table.concat({ config.options.github_host or "github.com", self.owner, self.name, tostring(self.number) }, "/")
+end
+
+--- Keep what was just loaded for the next time this pull request is opened.
+--- A merged or closed one will not be reviewed again, so it is dropped.
+function Session:remember()
+  if not self.loaded then
+    return
+  end
+  if self.pr.state ~= "OPEN" then
+    cache.remove("pr", self:disk_key())
+    return
+  end
+  cache.save("pr", self:disk_key(), { pr = self.pr, repo = self.repo, threads = self.threads, viewer = self.viewer })
+end
+
+--- Paint what was seen last time while the real data loads. It is only for
+--- reading: `loaded` stays false, so nothing can be written against it.
+function Session:recall()
+  local saved, age = cache.load("pr", self:disk_key())
+  if saved and saved.pr and saved.viewer then
+    self.pr, self.repo, self.threads, self.viewer = saved.pr, saved.repo, saved.threads or {}, saved.viewer
+    self.preview = os.time() - age
+  end
 end
 
 --- How far the branch is behind its base. GitHub's own "can update" flag is
@@ -103,9 +132,10 @@ function Session:load_behind()
     return
   end
   local key = table.concat({ config.options.github_host or "github.com", self.owner, self.name, tip, pr.headRefOid }, "/")
-  local known = cache.get("behind", key)
+  local known = cache.get("behind", key) or cache.load("behind", key)
   if known then
     self.behind = known
+    cache.put("behind", key, known)
     return
   end
   local ok, cmp = pcall(gh.rest, "GET", ("repos/%s/%s/compare/%s...%s"):format(self.owner, self.name, tip, pr.headRefOid),
@@ -113,6 +143,7 @@ function Session:load_behind()
   if ok and type(cmp) == "table" and cmp.behind_by then
     self.behind = cmp.behind_by
     cache.put("behind", key, cmp.behind_by)
+    cache.save("behind", key, cmp.behind_by)
   end
 end
 
@@ -122,6 +153,7 @@ function Session:fetch_threads()
   self.threads = gh.paginate(queries.threads, self:vars(), function(d)
     return d.repository and d.repository.pullRequest and d.repository.pullRequest.reviewThreads
   end) or {}
+  self:remember()
 end
 
 --- Reload from GitHub and redraw. Safe to call from anywhere.
@@ -337,6 +369,7 @@ function M.open(repo, number, opts)
     loaded = false,
   }, Session)
   M.sessions[key] = s
+  s:recall()
   vim.cmd("tabnew")
   s.tab = vim.api.nvim_get_current_tabpage()
   s.win = vim.api.nvim_get_current_win()

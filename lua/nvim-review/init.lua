@@ -41,7 +41,8 @@ function M.open(target, view)
   return session.open(repo, number, { view = view })
 end
 
---- Remove the worktrees of pull requests that are not open in this Neovim.
+--- Remove the worktrees of pull requests that are not open in this Neovim,
+--- and everything saved from GitHub.
 function M.clean()
   local config = require("nvim-review.config")
   local util = require("nvim-review.util")
@@ -70,8 +71,9 @@ function M.clean()
       end
     end
   end
-  util.notify(("Removed %d worktree%s%s."):format(removed, removed == 1 and "" or "s",
-    kept > 0 and (", kept " .. kept .. " (in use, or could not be removed)") or ""))
+  local files = require("nvim-review.cache").wipe()
+  util.notify(("Removed %d worktree%s%s, and %d saved response%s."):format(removed, removed == 1 and "" or "s",
+    kept > 0 and (" (kept " .. kept .. ": in use, or could not be removed)") or "", files, files == 1 and "" or "s"))
 end
 
 --- Load the plugin's code afresh and reopen what was open: the pull requests

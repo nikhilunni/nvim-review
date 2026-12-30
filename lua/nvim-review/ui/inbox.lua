@@ -390,156 +390,245 @@ local function search_strings(repo)
 end
 
 local SECTIONS = { "direct", "team", "reviewed", "mine" }
+-- A row is read again in full this often even when nothing seems to have
+-- changed: a few things (labels, who else was asked to review) can change
+-- without GitHub moving the pull request's "updated" time.
+local ROW_MAX_AGE = 30 * 60
+-- A snapshot older than this is not worth checking against; start over.
+local SNAPSHOT_MAX_AGE = 24 * 3600
+local ROWS_PER_REQUEST = 40
+-- After you review a pull request, GitHub's search needs a little while to
+-- stop listing it as waiting on you.
+local SETTLE = 90
 
-local function cache_key(query, n)
-  return table.concat({ config.options.github_host or "github.com", query, tostring(n) }, "\n")
+---@class NvimReviewInboxSnapshot
+---@field viewer string            whose inbox this is
+---@field at integer               when it was last checked against GitHub
+---@field order table<string, string[]>  pull request ids per list
+---@field prs table<string, table>       rows by id, each with `fetched_at`
+
+local function scope_key(repo, n)
+  return table.concat({
+    config.options.github_host or "github.com",
+    repo and (repo.owner .. "/" .. repo.name) or "*",
+    tostring(n),
+  }, "\n")
 end
 
---- Load the inbox lists. Each list is one search; a list fetched within the
---- last `cache.inbox` seconds is reused. `opts.force` (the R key) asks GitHub
---- for all of them.
----@param opts? { force?: boolean }
-function M.refresh(opts)
-  if state.loading then
-    return
-  end
-  local force = opts and opts.force
-  local strings = search_strings()
-  local fresh, oldest, missing = {}, 0, {}
-  for _, key in ipairs(SECTIONS) do
-    local id = cache_key(strings[key], strings.n)
-    local value, age = nil, nil
-    if not force then
-      value, age = cache.get("inbox", id)
-    end
-    if value then
-      fresh[key] = value
-      oldest = math.max(oldest, age)
+--- Reviews submitted from here a moment ago, by pull request id.
+local reviewed_at = {}
+
+--- Take a pull request you just reviewed out of the "waiting on you" lists.
+local function settle(order, prs)
+  for id, at in pairs(reviewed_at) do
+    if os.time() - at > SETTLE then
+      reviewed_at[id] = nil
     else
-      missing[#missing + 1] = key
-    end
-  end
-  if #missing == 0 then
-    state.data, state.error, state.partial = fresh, nil, nil
-    state.as_of = os.time() - oldest
-    render()
-    return
-  end
-
-  -- Nothing on screen yet: show what the last session saw while this loads.
-  if not state.data then
-    local placeholder, age = {}, 0
-    for _, key in ipairs(SECTIONS) do
-      local value, at = cache.load("inbox", cache_key(strings[key], strings.n))
-      placeholder[key] = fresh[key] or value
-      age = math.max(age, at or 0)
-    end
-    if next(placeholder) then
-      state.data, state.as_of = placeholder, os.time() - age
-    end
-  end
-
-  state.loading = true
-  render()
-  local left, failed = #missing, nil
-  for _, key in ipairs(missing) do
-    local id = cache_key(strings[key], strings.n)
-    local function done()
-      left = left - 1
-      if left > 0 then
-        -- Show sections as they arrive on first load.
-        if not state.data and not failed then
-          state.partial = fresh
-        end
-      else
-        state.loading = false
-        state.partial = nil
-        if failed then
-          state.error = failed
-        else
-          state.data, state.error = fresh, nil
-          state.as_of = os.time() - oldest
+      for _, key in ipairs({ "direct", "team" }) do
+        for i = #(order[key] or {}), 1, -1 do
+          if order[key][i] == id then
+            table.remove(order[key], i)
+          end
         end
       end
-      render()
+      if prs[id] and not prs[id].nvim_review_own and not vim.tbl_contains(order.reviewed or {}, id) then
+        table.insert(order.reviewed, 1, id)
+      end
     end
-    async.run(function()
-      local data = gh.graphql(queries.inbox, { q = strings[key], n = strings.n })
-      -- Search can return non-PR nodes as empty tables; drop them.
-      fresh[key] = vim.tbl_filter(function(pr)
-        return pr.number ~= nil
-      end, data.search.nodes or {})
-      cache.put("inbox", id, fresh[key])
-      cache.save("inbox", id, fresh[key])
-      done()
-    end, function(err)
-      failed = failed or err
-      fresh[key] = {}
-      done()
-    end)
   end
+end
+
+local function show(snap)
+  local data = {}
+  for _, key in ipairs(SECTIONS) do
+    data[key] = {}
+    for _, id in ipairs(snap.order[key] or {}) do
+      if snap.prs[id] then
+        data[key][#data[key] + 1] = snap.prs[id]
+      end
+    end
+  end
+  state.data, state.as_of, state.error, state.partial = data, snap.at, nil, nil
+end
+
+--- Bring a snapshot up to date. One request says who is in each list and
+--- gives a fingerprint of every row already held; rows that are new, or whose
+--- fingerprint moved, are then read in full. With nothing held (first run,
+--- R, another account) every row is read.
+--- Call inside a coroutine. Returns the new snapshot and { checked, loaded }.
+---@param repo table|false|nil
+---@param old? NvimReviewInboxSnapshot
+function M.sync(repo, old, force)
+  local strings = search_strings(repo or false)
+  local now = os.time()
+  local known = {}
+  if old and not force and now - old.at < SNAPSHOT_MAX_AGE then
+    known = old.prs
+  end
+  local ids = vim.tbl_keys(known)
+  table.sort(ids)
+  local vars = {
+    direct = strings.direct, team = strings.team, reviewed = strings.reviewed, mine = strings.mine,
+    n = math.min(100, strings.n),
+  }
+  local chunks = math.ceil(#ids / 100)
+  for i = 1, chunks do
+    vars["k" .. i] = vim.list_slice(ids, (i - 1) * 100 + 1, i * 100)
+  end
+  local data = gh.graphql(queries.inbox_check(chunks), vars)
+  local viewer = data.viewer and data.viewer.login
+  if old and old.viewer ~= viewer then
+    known = {} -- `gh` is logged in as someone else now
+  end
+
+  local order, wanted = {}, {}
+  for _, key in ipairs(SECTIONS) do
+    order[key] = {}
+    local nodes = data[key] and data[key].nodes or {}
+    for i = 1, table.maxn(nodes) do
+      local node = nodes[i]
+      if node and node.id and not vim.tbl_contains(order[key], node.id) then
+        order[key][#order[key] + 1] = node.id
+        wanted[node.id] = true
+      end
+    end
+  end
+
+  local prs = {}
+  for i = 1, chunks do
+    local nodes = data["k" .. i] or {}
+    for j = 1, table.maxn(nodes) do
+      local node = nodes[j]
+      local pr = node and node.id and wanted[node.id] and known[node.id]
+      if pr and pr.updatedAt == node.updatedAt and pr.headRefOid == node.headRefOid
+        and now - (pr.fetched_at or 0) <= ROW_MAX_AGE then
+        -- Same pull request as before: take the cheap fields as they are now.
+        pr.title, pr.isDraft, pr.state, pr.isReadByViewer = node.title, node.isDraft, node.state, node.isReadByViewer
+        pr.reviewDecision, pr.isInMergeQueue = node.reviewDecision, node.isInMergeQueue
+        pr.additions, pr.deletions, pr.changedFiles = node.additions, node.deletions, node.changedFiles
+        pr.totalCommentsCount, pr.commits = node.totalCommentsCount, node.commits
+        prs[node.id] = pr
+      end
+    end
+  end
+
+  local need = {}
+  for id in pairs(wanted) do
+    if not prs[id] then
+      need[#need + 1] = id
+    end
+  end
+  table.sort(need)
+  local jobs = {}
+  for start = 1, #need, ROWS_PER_REQUEST do
+    local chunk = vim.list_slice(need, start, start + ROWS_PER_REQUEST - 1)
+    jobs[#jobs + 1] = function()
+      return gh.graphql(queries.inbox_rows, { ids = chunk }).nodes or {}
+    end
+  end
+  for _, result in ipairs(async.all(jobs)) do
+    if not result[1] then
+      error(result[2], 0)
+    end
+    local nodes = result[2]
+    for i = 1, table.maxn(nodes) do
+      local pr = nodes[i]
+      if pr and pr.id and pr.number then
+        -- Spread the periodic full re-reads out instead of doing them all at once.
+        pr.fetched_at = now - math.random(0, 300)
+        prs[pr.id] = pr
+      end
+    end
+  end
+
+  settle(order, prs)
+  return { viewer = viewer, at = now, order = order, prs = prs }, { checked = #ids, loaded = #need }
+end
+
+--- Show the inbox, asking GitHub only when what is held is older than
+--- `cache.inbox` seconds, and then only for what changed.
+---@param opts? { force?: boolean, auto?: boolean, poll?: boolean }
+---   force: read every row again (the R key)
+---   auto: a background check; stays quiet when it fails
+---   poll: the timer; check for changes now whatever the age
+function M.refresh(opts)
+  opts = opts or {}
+  if state.loading then
+    state.again = state.again or opts.force and "force" or nil
+    return
+  end
+  local repo = state.repo
+  local key = scope_key(repo, config.options.inbox.limit)
+  if not opts.force and not opts.poll then
+    local snap = cache.get("inbox", key)
+    if snap then
+      show(snap)
+      render()
+      return
+    end
+  end
+  local old = cache.peek("inbox", key) or cache.load("inbox", key)
+  if old and (not state.data or state.shown ~= key) then
+    show(old)
+  end
+  state.shown = key
+  state.loading = true
+  render()
+  local function finish()
+    state.loading = false
+    local again = state.again
+    state.again = nil
+    if again then
+      M.refresh({ force = true })
+    end
+  end
+  async.run(function()
+    local snap = M.sync(repo, old, opts.force)
+    cache.put("inbox", key, snap)
+    cache.save("inbox", key, snap)
+    -- The scope may have been switched while this was running.
+    if scope_key(state.repo, config.options.inbox.limit) == key then
+      show(snap)
+    end
+    finish()
+    render()
+  end, function(err)
+    if not state.data then
+      state.error = err
+    elseif not opts.auto then
+      util.warn("Could not refresh the inbox: " .. err)
+    end
+    finish()
+    render()
+  end)
 end
 
 --- You just reviewed a pull request. Move it in the lists already held
---- instead of asking GitHub for all of them again: it leaves the review
---- requests and joins the ones you have reviewed. (GitHub's search takes a few
---- seconds to notice, so asking straight away would often be wrong anyway.)
+--- instead of asking GitHub: it leaves the review requests and joins the
+--- ones you have reviewed.
 ---@param pr table   the pull request as the session knows it
 ---@param event string  "APPROVE" | "REQUEST_CHANGES" | "COMMENT"
 function M.note_review(pr, event, viewer)
+  if not pr.id then
+    return
+  end
   local states = { APPROVE = "APPROVED", REQUEST_CHANGES = "CHANGES_REQUESTED", COMMENT = "COMMENTED" }
   local review = { state = states[event] or "COMMENTED", submittedAt = os.date("!%Y-%m-%dT%H:%M:%SZ"), commit = { oid = pr.headRefOid } }
-  local repo = pr.repository and pr.repository.nameWithOwner
-  local function same(other)
-    return other.number == pr.number and other.repository and other.repository.nameWithOwner == repo
-  end
   local own = pr.author and viewer and pr.author.login == viewer.login
-  local seen = {}
-  local function patch(list, section)
-    if seen[list] then
-      return
-    end
-    seen[list] = true
-    local found
-    for i = #list, 1, -1 do
-      if same(list[i]) then
-        found = list[i]
-        found.viewerLatestReview = review
-        found.isReadByViewer = true
-        if section == "direct" or section == "team" then
-          table.remove(list, i)
-        end
-      end
-    end
-    return found
-  end
-  -- Every scope held in memory, not only the one on screen.
-  for _, scope in ipairs({ state.repo or false, state.home or false, false }) do
-    local strings = search_strings(scope)
-    local moved
-    for _, key in ipairs(SECTIONS) do
-      local list = cache.peek("inbox", cache_key(strings[key], strings.n))
-      if list then
-        moved = patch(list, key) or moved
-      end
-    end
-    local reviewed = cache.peek("inbox", cache_key(strings.reviewed, strings.n))
-    if moved and reviewed and not own then
-      local present = false
-      for _, other in ipairs(reviewed) do
-        present = present or same(other)
-      end
-      if not present then
-        table.insert(reviewed, 1, moved)
-      end
+  reviewed_at[pr.id] = os.time()
+  for key, snap in pairs(cache.each("inbox")) do
+    local row = snap.prs[pr.id]
+    if row then
+      row.viewerLatestReview = review
+      row.isReadByViewer = true
+      row.nvim_review_own = own or nil
+      settle(snap.order, snap.prs)
+      cache.save("inbox", key, snap)
     end
   end
-  if state.data then
-    for _, key in ipairs(SECTIONS) do
-      if state.data[key] then
-        patch(state.data[key], key)
-      end
-    end
+  local shown = cache.peek("inbox", scope_key(state.repo, config.options.inbox.limit))
+  if shown and state.data then
+    show(shown)
   end
   render()
 end
@@ -617,6 +706,52 @@ local function toggle_scope()
   end
   state.data = nil
   M.refresh()
+end
+
+-- Check for changes on a timer, but only while the inbox is on screen and
+-- Neovim has focus: nobody is looking otherwise.
+local timer
+local focused = true
+local function on_screen()
+  return state.buf ~= nil and vim.api.nvim_buf_is_valid(state.buf) and vim.fn.bufwinid(state.buf) ~= -1
+end
+local function watch()
+  local group = vim.api.nvim_create_augroup("nvim-review-inbox-watch", { clear = true })
+  vim.api.nvim_create_autocmd("FocusLost", { group = group, callback = function() focused = false end })
+  vim.api.nvim_create_autocmd("FocusGained", {
+    group = group,
+    callback = function()
+      focused = true
+      if on_screen() then
+        M.refresh({ auto = true })
+      end
+    end,
+  })
+  vim.api.nvim_create_autocmd("BufEnter", {
+    group = group,
+    buffer = state.buf,
+    callback = function()
+      M.refresh({ auto = true })
+    end,
+  })
+  local every = cache.ttl("inbox")
+  if timer or not every or every <= 0 then
+    return
+  end
+  timer = vim.uv.new_timer()
+  timer:start(every * 1000, every * 1000, vim.schedule_wrap(function()
+    if not (state.buf and vim.api.nvim_buf_is_valid(state.buf)) then
+      if timer then
+        timer:stop()
+        timer:close()
+        timer = nil
+      end
+      return
+    end
+    if focused and on_screen() then
+      M.refresh({ auto = true, poll = true })
+    end
+  end))
 end
 
 local filter_values = {
@@ -819,6 +954,7 @@ function M.open()
       state.buf = nil
     end,
   })
+  watch()
   M.refresh()
 end
 

@@ -42,7 +42,7 @@ No `setup()` call is needed. Then:
 :Review 123             " pull request 123 of the current repository
 :Review owner/name#123  " any pull request
 :Review <url>           " a pull request URL
-:Review clean           " remove worktrees that are no longer in use
+:Review clean           " remove worktrees that are no longer in use, and saved responses
 :Review restart         " reload the plugin's code and reopen what was open
 ```
 
@@ -159,7 +159,12 @@ require("nvim-review").setup({
   remote = "auto",         -- "auto" prefers `upstream` over `origin`
   clone_roots = { "~/Projects" },
   link_dependencies = { "node_modules" }, -- symlinked from your clone into worktrees
-  cache = { inbox = 120, stack = 300 },  -- seconds to reuse an answer from GitHub; 0 = off
+  cache = {
+    inbox = 120,           -- seconds between checks for changes while the inbox is on screen; 0 = only on R
+    stack = 300,           -- seconds to reuse the answer to "what is stacked on what"
+    disk = true,           -- keep the inbox and opened pull requests between sessions
+    days = 7, max_mb = 50, -- limits for what is kept on disk
+  },
   after_submit = "inbox",  -- or "stay": keep the pull request open after submitting a review
   avatars = true,          -- false: always initials
   avatar_terminals = {},   -- extra $TERM_PROGRAM values that can draw inline images
@@ -183,16 +188,30 @@ table in the source (`lua/nvim-review/ui/*.lua`).
 The plugin is careful with your API rate limit (5,000 points an hour). `:checkhealth nvim-review`
 shows what is left.
 
-| What | Remembered for | Why |
-|---|---|---|
-| Inbox lists | 2 minutes (`cache.inbox`) | They are four searches, the most expensive thing the plugin does. Switching scope or coming back to the inbox reuses them. The last lists are also kept on disk and shown at once on the next start while fresh ones load. |
-| Stack membership | 5 minutes (`cache.stack`) | Which branch sits on which rarely changes. One lookup covers every pull request in the stack. |
-| Commits behind base | For good | The answer for a pair of commits cannot change. |
-| A pull request's description, checks and threads | Not at all | This is what you are reviewing. |
+**The inbox checks for changes instead of reloading.** One request, costing one point, asks
+GitHub which pull requests are in each list and for a fingerprint of every row already held
+(last update, head commit, checks, review decision, read state). Only rows that are new or
+whose fingerprint moved are then read in full. While the inbox is on screen and Neovim has
+focus this runs every two minutes (`cache.inbox`), so it stays current for about 30 points an
+hour. `R` reads every row again.
 
-After you comment, reply, edit, resolve or react, only the threads are loaded again. After you
-submit a review, the inbox moves the pull request itself and asks GitHub nothing. `R` on any
-screen always asks GitHub again.
+**What is kept, and for how long**
+
+| What | Memory | Disk | Why |
+|---|---|---|---|
+| Inbox, per scope | until the next check | yes | A new Neovim shows it at once and only asks what changed. Ignored if it is over a day old or `gh` is logged in as someone else. |
+| An opened pull request | while it is open | yes | Reopening paints it at once, then loads its overview and threads again. Nothing can be written until that has finished. Deleted once the pull request is merged or closed. |
+| Stack membership | 5 minutes (`cache.stack`) | no | Which branch sits on which rarely changes. One lookup covers the whole stack. |
+| Commits behind base | for good | yes | The answer for a pair of commits cannot change. |
+
+A pull request's overview and threads are always loaded again when you open it: some changes,
+such as resolving a thread, do not move GitHub's "updated" time, so there is no reliable way to
+ask only for what changed. After you comment, reply, edit, resolve or react, only the threads
+are loaded again. After you submit a review, the inbox moves the pull request itself.
+
+Disk entries live under Neovim's cache directory, readable only by you. Each is deleted
+`cache.days` (7) days after it was last written, and the oldest go first beyond `cache.max_mb`
+(50). `cache.disk = false` turns the disk off; `:Review clean` empties it.
 
 ## Notes
 

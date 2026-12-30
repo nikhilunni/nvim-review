@@ -29,7 +29,8 @@ COMMANDS                                                *nvim-review-commands*
 :Review {number}        Open a pull request of the current repository.
 :Review {owner}/{name}#{number}
 :Review {url}           Open any pull request.
-:Review clean           Remove pull request worktrees that are not in use.
+:Review clean           Remove pull request worktrees that are not in use, and
+                        everything saved from GitHub.
 :Review restart         Load the plugin's code afresh (after an update, or
                         while working on it) and reopen the inbox and the
                         pull requests that were open. Folds, cursor positions
@@ -145,7 +146,7 @@ Calling setup() is optional. >lua
     remote = "auto",
     clone_roots = { "~/Projects" },
     link_dependencies = { "node_modules" },
-    cache = { inbox = 120, stack = 300 },
+    cache = { inbox = 120, stack = 300, disk = true, days = 7, max_mb = 50 },
     after_submit = "inbox",
     avatars = true,
     avatar_terminals = {},
@@ -168,15 +169,15 @@ clone_roots         Directories searched (two levels deep) for a local clone
                     when a pull request belongs to another repository.
 link_dependencies   Directory names symlinked from your clone into each
                     worktree so tools find installed dependencies.
-cache.inbox         Seconds the inbox lists are reused before GitHub is asked
-                    again. 0 turns it off. The last lists are also kept on
-                    disk (for a week at most) and shown on the next start
-                    while fresh ones load.
+cache.inbox         Seconds between checks for changes while the inbox is on
+                    screen and Neovim has focus; also how old the inbox may
+                    be before a visit checks again. 0: only when R is pressed.
 cache.stack         Seconds the answer to "which pull requests are stacked on
                     which" is reused. 0 turns it off.
-                    A pull request's own data is never reused, and R on any
-                    screen always asks GitHub again. See
-                    |nvim-review-requests|.
+cache.disk          Keep the inbox and opened pull requests on disk between
+                    sessions. See |nvim-review-requests|.
+cache.days          Delete a disk entry this many days after it was written.
+cache.max_mb        Delete the oldest disk entries beyond this size.
 after_submit        "inbox": submitting a review closes the pull request and
                     returns to the inbox. "stay": it stays open.
 avatars             Author pictures in comment boxes. Used in kitty and
@@ -197,17 +198,36 @@ keymaps             Per screen (inbox, overview, diff, file): action name to
 REQUESTS TO GITHUB                                      *nvim-review-requests*
 
 GitHub allows 5,000 points an hour; `:checkhealth nvim-review` shows what is
-left. What the plugin asks for, and when:
+left.
 
-  Inbox           Four searches, about 12 points. Reused for `cache.inbox`
-                  seconds, also when switching scope or returning to it.
-  Opening a PR    Overview, threads, how far behind, the stack: about 4 to 7
-                  requests. The behind count is kept for good per pair of
-                  commits, and one stack lookup covers the whole stack.
-  A comment       The write itself, then the threads only.
-  Submitting      The write itself. The inbox moves the pull request without
-                  asking.
-  R               Always asks again.
+Inbox ~
+One request (one point) asks which pull requests are in each list and for a
+fingerprint of every row already held: last update, head commit, checks,
+review decision, read state. Rows that are new, or whose fingerprint moved,
+are then read in full; so is any row not read in full for 30 minutes. This
+runs every `cache.inbox` seconds while the inbox is on screen and Neovim has
+focus. R reads every row again. The inbox is saved to disk per scope, so a new
+Neovim shows it at once and asks only what changed; a saved inbox is ignored
+when it is over a day old or `gh` is logged in as someone else.
+
+Pull requests ~
+An opened pull request is saved to disk. Reopening it paints the saved copy at
+once, then loads the overview and threads again (two requests); nothing can be
+written until that has finished. They are always loaded again because some
+changes, such as resolving a thread, do not move GitHub's "updated" time. The
+number of commits behind the base is kept for good per pair of commits, and
+one stack lookup covers the whole stack for `cache.stack` seconds.
+
+Writes ~
+A comment, reply, edit, resolve or reaction is followed by loading the threads
+only. Submitting a review asks nothing more: the inbox moves the pull request
+itself.
+
+Disk ~
+Entries live under stdpath("cache")/nvim-review/responses, readable only by
+you. Each is deleted `cache.days` days after it was last written, the oldest
+go first beyond `cache.max_mb`, and a pull request's entry is deleted when it
+is seen merged or closed. `:Review clean` empties it.
 
 ==============================================================================
 HIGHLIGHTS                                            *nvim-review-highlights*

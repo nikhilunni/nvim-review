@@ -31,6 +31,42 @@ query($q: String!, $n: Int!) {
 }
 ]] .. M.pr_fragment
 
+-- The inbox check. Who is in each list comes from four searches that return
+-- only ids, and what changed comes from a few plain fields of the pull
+-- requests already held. No nested lists per row, so the whole thing costs
+-- one point however long the inbox is.
+local INBOX_FINGERPRINT = [[
+  id updatedAt headRefOid title isDraft state isReadByViewer reviewDecision
+  additions deletions changedFiles totalCommentsCount isInMergeQueue
+  commits(last: 1) { totalCount nodes { commit { oid statusCheckRollup { state } } } }
+]]
+
+--- `chunks` is how many lists of known ids ($k1, $k2, …; at most 100 ids each).
+function M.inbox_check(chunks)
+  local vars, known = {}, {}
+  for i = 1, chunks do
+    vars[#vars + 1] = ("$k%d: [ID!]!"):format(i)
+    known[#known + 1] = ("  k%d: nodes(ids: $k%d) { ... on PullRequest { %s } }"):format(i, i, INBOX_FINGERPRINT)
+  end
+  return ([[
+query($direct: String!, $team: String!, $reviewed: String!, $mine: String!, $n: Int!%s) {
+  viewer { login }
+  direct: search(query: $direct, type: ISSUE, first: $n) { nodes { ... on PullRequest { id } } }
+  team: search(query: $team, type: ISSUE, first: $n) { nodes { ... on PullRequest { id } } }
+  reviewed: search(query: $reviewed, type: ISSUE, first: $n) { nodes { ... on PullRequest { id } } }
+  mine: search(query: $mine, type: ISSUE, first: $n) { nodes { ... on PullRequest { id } } }
+%s
+}
+]]):format(#vars > 0 and (", " .. table.concat(vars, ", ")) or "", table.concat(known, "\n"))
+end
+
+-- Full rows for the pull requests that are new to the inbox or have changed.
+M.inbox_rows = [[
+query($ids: [ID!]!) {
+  nodes(ids: $ids) { ... on PullRequest { ...pr files(first: 100) { nodes { path additions deletions } } } }
+}
+]] .. M.pr_fragment
+
 M.overview = ([[
 query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {

@@ -22,11 +22,17 @@ M.defaults = {
   -- language servers and test runners find installed dependencies there.
   -- Set to {} to keep worktrees untouched.
   link_dependencies = { "node_modules" },
-  -- Seconds to reuse an answer from GitHub before asking again; 0 turns one
-  -- off. R on any screen always asks again.
   cache = {
-    inbox = 120, -- the inbox lists
-    stack = 300, -- which pull requests are stacked on which
+    -- Seconds between checks for changes while the inbox is on screen, and
+    -- the longest the inbox is shown without checking. 0: only when R is pressed.
+    inbox = 120,
+    -- Seconds to reuse the answer to "which pull requests are stacked on which".
+    stack = 300,
+    -- Keep the inbox and opened pull requests on disk, so a new Neovim shows
+    -- them at once and only asks GitHub what changed.
+    disk = true,
+    days = 7,    -- delete a disk entry this long after it was last written
+    max_mb = 50, -- and the oldest entries beyond this size
   },
   -- After submitting a review: "inbox" closes the pull request and returns
   -- to the inbox, "stay" keeps it open.
