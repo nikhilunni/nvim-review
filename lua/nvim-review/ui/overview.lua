@@ -423,6 +423,7 @@ local function actions(s)
   end
   return {
     { "diff", { "d", "<Tab>" }, function() s:show("diff") end, "Open the diff", group = "View" },
+    { "inbox", "gi", function() require("nvim-review").inbox() end, "Go to the inbox (this pull request stays open)", group = "View" },
     { "browser", "gx", function()
       local data = s.screens.overview.rows[view.row()]
       util.open_url(data and data.url or s.pr.url)

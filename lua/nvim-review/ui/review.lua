@@ -987,6 +987,7 @@ local function actions(s)
       s.hide_reviewed = not s.hide_reviewed
       M.render(s)
     end, "Hide or show reviewed files", group = "View" },
+    { "inbox", "gi", function() require("nvim-review").inbox() end, "Go to the inbox (this pull request stays open)", group = "View" },
     { "browser", "gx", function()
       local data = here(s)
       if data and data.kind == "thread" and data.thread.comments.nodes[1] then

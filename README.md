@@ -57,7 +57,8 @@ head commit. Clones are found in the current directory and under `clone_roots`
 opening real files and running tests need one.
 
 **Comments** you add go into a pending review on GitHub, so they survive restarts and show
-on github.com. `S` submits the review (approve, request changes or comment).
+on github.com. `S` submits the review (approve, request changes or comment), then closes the
+pull request and returns to the inbox; set `after_submit = "stay"` to keep it open.
 
 **Stacked pull requests.** When a pull request's base branch is another open pull request's
 branch, the overview lists the whole stack in merge order, with each layer's review and check
@@ -102,7 +103,8 @@ of the count.
 | `X` | Close or reopen |
 | `]s` `[s` | Next / previous pull request in the stack |
 | `<CR>` | Open the pull request under the cursor (in the stack list) |
-| `]]` `[[` `gx` `R` `q` | Sections, browser, refresh, close |
+| `gi` | Go to the inbox, keeping this pull request open |
+| `]]` `[[` `gx` `R` `q` | Sections, browser, refresh, close (back to the inbox) |
 
 Anything that writes to GitHub asks first.
 
@@ -116,7 +118,7 @@ Anything that writes to GitHub asks first.
 | Comment | `c` comment (line, or selection in visual mode; on a thread: reply) · `s` suggest a change · `gC` whole file · `r` reply · `x` resolve · `e` edit · `dd` delete · `ga` react |
 | Review | `m` mark file reviewed · `S` submit · `A` approve |
 | Tests | `t` run the test under the cursor · `T` run the file's changed tests · `gT` run all changed tests · `gO` test output |
-| View | `o` overview · `gc` choose commits · `gh` hide reviewed files · `gx` browser · `R` refresh · `q` close |
+| View | `o` overview · `gi` inbox · `gc` choose commits · `gh` hide reviewed files · `gx` browser · `R` refresh · `q` close |
 
 ### In a real file
 
@@ -156,6 +158,7 @@ require("nvim-review").setup({
   remote = "auto",         -- "auto" prefers `upstream` over `origin`
   clone_roots = { "~/Projects" },
   link_dependencies = { "node_modules" }, -- symlinked from your clone into worktrees
+  after_submit = "inbox",  -- or "stay": keep the pull request open after submitting a review
   avatars = true,          -- false: always initials
   avatar_terminals = {},   -- extra $TERM_PROGRAM values that can draw inline images
   prefix = "<leader>r",    -- for actions in real files

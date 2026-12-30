@@ -168,11 +168,29 @@ local event_names = {
 
 local function do_submit(s, event, body)
   local pending = select(2, s:thread_counts())
-  write(s, "submit the review", function()
+  local function done()
+    util.notify(("Review submitted on #%d: %s%s."):format(s.number, event_names[event]:lower(),
+      pending > 0 and (" with " .. pending .. " comment" .. (pending == 1 and "" or "s")) or ""))
+  end
+  if config.options.after_submit ~= "inbox" then
+    write(s, "submit the review", function()
+      mutations.submit_review(s, event, body)
+      s.pending_review = nil
+      done()
+    end)
+    return
+  end
+  -- The review is done: leave the pull request and go back to the inbox.
+  async.run(function()
     mutations.submit_review(s, event, body)
     s.pending_review = nil
-    util.notify(("Review submitted: %s%s."):format(event_names[event]:lower(),
-      pending > 0 and (" with " .. pending .. " comment" .. (pending == 1 and "" or "s")) or ""))
+    done()
+    s:close()
+    require("nvim-review.ui.inbox").open()
+    require("nvim-review.ui.inbox").refresh()
+  end, function(err)
+    util.err(("Could not submit the review: %s"):format(err))
+    s:refresh()
   end)
 end
 

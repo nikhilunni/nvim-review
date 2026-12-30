@@ -22,6 +22,9 @@ M.defaults = {
   -- language servers and test runners find installed dependencies there.
   -- Set to {} to keep worktrees untouched.
   link_dependencies = { "node_modules" },
+  -- After submitting a review: "inbox" closes the pull request and returns
+  -- to the inbox, "stay" keeps it open.
+  after_submit = "inbox",
   -- Author images in comment boxes. true: use them when the terminal supports
   -- inline images. false: always use initials. "force": skip detection.
   avatars = true,

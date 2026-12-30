@@ -89,6 +89,7 @@ Overview ~
   U          update branch           c          checks
   D          draft / ready           X          close / reopen
   ]s [s      up / down the stack     <CR>       open a pull request in the stack
+  gi         inbox (keeps this open)
   ]] [[      sections                gx R q     browser, refresh, close
 
 Diff ~
@@ -108,6 +109,7 @@ Diff ~
   t T gT     run test / file / all   gO         test output
   o          overview                gc         choose commits
   gh         hide reviewed files     gx R q     browser, refresh, close
+  gi         inbox (keeps this open)
 
 Real file ~  ({prefix} defaults to <leader>r)
   ]c [c  ]f [f  ]t [t                <BS>       back to the diff
@@ -133,6 +135,7 @@ Calling setup() is optional. >lua
     remote = "auto",
     clone_roots = { "~/Projects" },
     link_dependencies = { "node_modules" },
+    after_submit = "inbox",
     avatars = true,
     avatar_terminals = {},
     prefix = "<leader>r",
@@ -154,6 +157,8 @@ clone_roots         Directories searched (two levels deep) for a local clone
                     when a pull request belongs to another repository.
 link_dependencies   Directory names symlinked from your clone into each
                     worktree so tools find installed dependencies.
+after_submit        "inbox": submitting a review closes the pull request and
+                    returns to the inbox. "stay": it stays open.
 avatars             Author pictures in comment boxes. Used in kitty and
                     Ghostty; initials elsewhere. false turns them off.
 avatar_terminals    Extra $TERM_PROGRAM values to treat as able to draw
