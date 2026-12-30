@@ -109,6 +109,17 @@ local function matches_filter(pr)
         or false
     elseif key == "draft" then
       ok = (value == "yes" or value == "true") == (pr.isDraft == true)
+    elseif key == "review" then
+      local r = model.review_state(pr)
+      if value:find("^unapp") or value:find("^not") or value == "none" or value:find("^need") then
+        ok = r ~= "approved"
+      elseif value:find("^app") then
+        ok = r == "approved"
+      elseif value:find("^change") then
+        ok = r == "changes"
+      else
+        ok = false
+      end
     elseif key == "repo" then
       ok = pr.repository.nameWithOwner:lower():find(value, 1, true) ~= nil
     else
@@ -489,7 +500,7 @@ end
 
 local function filter()
   vim.ui.input({
-    prompt = "Filter (text, author:x, label:x, checks:failing, draft:no): ",
+    prompt = "Filter (text, author:x, label:x, review:unapproved, checks:failing, draft:no): ",
     default = state.filter or "",
   }, function(input)
     if input ~= nil then

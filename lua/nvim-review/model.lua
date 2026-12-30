@@ -163,6 +163,28 @@ function M.status(pr)
   return state, hl, decision and decision[1], decision and decision[2]
 end
 
+--- "approved" | "changes" | "none": where a pull request's reviews stand.
+--- GitHub only reports a decision in repositories that require reviews, so
+--- elsewhere this goes by each reviewer's latest review.
+function M.review_state(pr)
+  if pr.reviewDecision == "APPROVED" then
+    return "approved"
+  elseif pr.reviewDecision == "CHANGES_REQUESTED" then
+    return "changes"
+  elseif pr.reviewDecision == "REVIEW_REQUIRED" then
+    return "none"
+  end
+  local approved = false
+  for _, review in ipairs(pr.latestOpinionatedReviews and pr.latestOpinionatedReviews.nodes or {}) do
+    if review.state == "CHANGES_REQUESTED" then
+      return "changes"
+    elseif review.state == "APPROVED" then
+      approved = true
+    end
+  end
+  return approved and "approved" or "none"
+end
+
 --- Short review state for a row in a list of pull requests.
 function M.review_mark(pr)
   if pr.isDraft then

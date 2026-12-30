@@ -78,7 +78,7 @@ Every screen lists its keys under `g?`.
 | `d` | Open straight to the diff |
 | `1` `2` `3`, `<Tab>` | To review / Created / All |
 | `]]` `[[` | Next / previous section |
-| `/` | Filter: text, `author:x`, `label:x`, `checks:failing`, `draft:no`, `repo:x` |
+| `/` | Filter: text, `author:x`, `label:x`, `review:unapproved` (or `approved`, `changes`), `checks:failing`, `draft:no`, `repo:x`. Terms combine. |
 | `s` | Snooze or unsnooze |
 | `S` | Show or hide snoozed |
 | `a` | This repository / all repositories |

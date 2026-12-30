@@ -86,6 +86,10 @@ Inbox ~
   a          this repo / all         gx  y      browser, copy URL
   R          refresh                 q          close
 
+Filter terms, combined with spaces: plain text, author:x, label:x, repo:x,
+review:unapproved | approved | changes, checks:failing | passing | running,
+draft:yes | no.
+
 Overview ~
   d <Tab>    diff                    A          approve
   S          submit review           C          comment

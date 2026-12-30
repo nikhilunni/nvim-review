@@ -109,3 +109,19 @@ describe("pull request model", function()
     ok(err:find("owner/name#number", 1, true))
   end)
 end)
+
+describe("review state", function()
+  it("uses GitHub's decision when there is one", function()
+    eq("approved", model.review_state({ reviewDecision = "APPROVED" }))
+    eq("changes", model.review_state({ reviewDecision = "CHANGES_REQUESTED" }))
+    eq("none", model.review_state({ reviewDecision = "REVIEW_REQUIRED",
+      latestOpinionatedReviews = { nodes = { { state = "APPROVED" } } } }))
+  end)
+
+  it("falls back to the reviewers' latest reviews", function()
+    eq("none", model.review_state({}))
+    eq("approved", model.review_state({ latestOpinionatedReviews = { nodes = { { state = "APPROVED" } } } }))
+    eq("changes", model.review_state({ latestOpinionatedReviews = { nodes = {
+      { state = "APPROVED" }, { state = "CHANGES_REQUESTED" } } } }))
+  end)
+end)
