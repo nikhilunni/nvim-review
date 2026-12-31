@@ -319,7 +319,38 @@ function M.banner_command(title, body)
   return nil
 end
 
+--- Who raises the desktop notification: "terminal", "command", nil for
+--- nobody, or "unknown" while the terminal has not answered yet.
+---
+--- A terminal that takes status reports is left to do it: it can raise the
+--- notification as its own, so that clicking it leads to the pane this
+--- Neovim runs in. One raised by a command belongs to the command's app, and
+--- clicking it opens that app instead (Script Editor, for osascript).
+function M.banner_route()
+  local setting = opts().desktop
+  if setting == false then
+    return nil
+  end
+  if setting ~= true then
+    local ok = M.status_supported()
+    if ok == nil then
+      return "unknown"
+    elseif ok then
+      return "terminal"
+    end
+  end
+  return M.banner_command("", "") and "command" or nil
+end
+
 local function banner(lines)
+  local route = M.banner_route()
+  if route == "unknown" then
+    return M.detect(function()
+      banner(lines)
+    end)
+  elseif route ~= "command" then
+    return
+  end
   -- A leading "-" or "\\" would be read as an option or an escape by some of these.
   local body = table.concat(lines, "\n"):gsub("^[-\\]", " %0")
   local cmd = M.banner_command("Reviews", body)

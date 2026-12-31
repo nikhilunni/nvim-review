@@ -41,9 +41,14 @@ M.defaults = {
     -- A macOS system sound by name (Glass, Tink, Pop, Ping, Hero, Purr, …),
     -- or the path of a sound file. false: silent.
     sound = "Glass",
-    -- A desktop notification (a banner, on macOS). Uses terminal-notifier
-    -- when installed, otherwise osascript; notify-send on Linux.
-    desktop = true,
+    -- A desktop notification (a banner, on macOS).
+    --   "auto": a terminal that takes status reports (below) raises its own,
+    --           and clicking it leads to this pane; anywhere else the plugin
+    --           raises one with terminal-notifier, osascript or notify-send.
+    --   true:   always raise one with a command. Clicking it opens that
+    --           command's app, not the terminal.
+    --   false:  never.
+    desktop = "auto",
     -- Report to the terminal with the Program Status Protocol (OSC 7501), so
     -- the pane shows that something is waiting. "auto": ask the terminal
     -- whether it supports the protocol and report only if it says yes.

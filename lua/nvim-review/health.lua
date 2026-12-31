@@ -70,8 +70,6 @@ function M.check()
     local sound = notify.sound_command()
     health.ok("Notifications: on. :Review ping sends a sample.")
     health.info("Sound: " .. (sound and table.concat(sound, " ") or (nopts.sound and "not available here" or "off")))
-    local banner = notify.banner_command("", "")
-    health.info("Desktop notification: " .. (banner and ("through " .. banner[1]) or (nopts.desktop == false and "off" or "no command for it here")))
     if nopts.status == "auto" or nopts.status == nil then
       notify.detect()
       vim.wait(1500, function()
@@ -83,6 +81,11 @@ function M.check()
       or nopts.status == true and "always sent (notify.status = true)"
       or status and "supported; the terminal answered the query"
       or "not supported; the terminal did not answer the query"))
+    local route = notify.banner_route()
+    health.info("Desktop notification: " .. (route == "terminal" and "left to the terminal, which raises its own from the status report (check its settings if none appears)"
+      or route == "command" and ("through " .. notify.banner_command("", "")[1])
+      or nopts.desktop == false and "off"
+      or "no command for it here"))
   end
 
   local on, why = require("nvim-review.ui.avatar_image").describe()

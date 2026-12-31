@@ -231,8 +231,7 @@ Each inbox check looks for news and announces each event once:
   checks_failed       the checks on one of yours started failing
 
 An announcement is a message in the editor, a sound, a desktop notification
-(a banner on macOS, through `terminal-notifier` when installed and `osascript`
-otherwise; `notify-send` on Linux), and a report to the terminal with the
+(see below), and a report to the terminal with the
 Program Status Protocol (OSC 7501) where the terminal supports it. Support is
 found by sending the protocol's query once: reports go only to a terminal that
 answers. `status = true` reports without asking. The state reported is "done"
@@ -242,6 +241,13 @@ exits. Nothing is
 announced on a first load. While the inbox is in front of you only the message
 is shown.
 
+Who raises the desktop notification depends on the terminal. One that takes
+status reports raises its own from the report, so that clicking it leads to
+the pane Neovim runs in; whether and when it does is the terminal's setting.
+Anywhere else the plugin raises one with `terminal-notifier`, `osascript` or
+`notify-send`; clicking that opens the command's app (Script Editor, for
+`osascript`), not the terminal. `desktop = true` always uses a command.
+
 With notifications on, the inbox check keeps running after you leave the
 inbox, in any Neovim where the inbox has been opened. Several Neovims announce
 an event once between them.
@@ -250,7 +256,7 @@ Options, with defaults: >lua
   notify = {
     enabled = true,
     sound = "Glass",    -- macOS system sound name, a sound file, or false
-    desktop = true,     -- a desktop notification (a banner, on macOS)
+    desktop = "auto",   -- desktop notification: "auto", true or false
     status = "auto",    -- terminal status: "auto" asks the terminal
     background = true,  -- false: check only while the inbox is on screen
     on = { review_requested = true, new_commits = true, approved = true,

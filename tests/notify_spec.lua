@@ -131,6 +131,21 @@ describe("notifications", function()
     config.options.notify = nil
   end)
 
+  it("leaves the desktop notification to a terminal that takes status reports", function()
+    config.options.notify = { desktop = true }
+    local has_command = notify.banner_command("", "") ~= nil
+    config.options.notify = { desktop = "auto", status = true }
+    eq("terminal", notify.banner_route())
+    config.options.notify = { desktop = false, status = true }
+    eq(nil, notify.banner_route())
+    -- No status reports (here: switched off), or told to: a command raises it.
+    config.options.notify = { desktop = "auto", status = false }
+    eq(has_command and "command" or nil, notify.banner_route())
+    config.options.notify = { desktop = true, status = true }
+    eq(has_command and "command" or nil, notify.banner_route())
+    config.options.notify = nil
+  end)
+
   it("keeps a report within what the protocol allows", function()
     -- One line, no control characters, and well under the size limits.
     local seq = notify.status_sequence("done", "tab\there\nnew line " .. string.rep("é", 600))

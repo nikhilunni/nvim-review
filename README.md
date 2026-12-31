@@ -194,12 +194,17 @@ Each inbox check also looks for news, and tells you once per event:
 - a pull request you reviewed got new commits
 - one of your pull requests was approved, had changes requested, or its checks started failing
 
-You get a message in the editor, a sound, a desktop notification (a banner on macOS, through
-`terminal-notifier` when installed and `osascript` otherwise; `notify-send` on Linux), and, in
-terminals that support the Program Status Protocol (OSC 7501; the plugin asks the terminal with
-the protocol's own query, and reports only if it answers), a status on the pane ("done": a result you have not seen yet), so it
+You get a message in the editor, a sound, a desktop notification, and, in terminals that
+support the Program Status Protocol (OSC 7501; the plugin asks the terminal with the protocol's
+own query, and reports only if it answers), a status on the pane ("done": a result you have not seen yet), so it
 reaches you while you are working elsewhere. It is removed when you next look at the inbox, and
 when Neovim exits.
+
+Who raises the desktop notification depends on the terminal. One that takes status reports
+raises its own from the report, so clicking it leads to the pane Neovim runs in; whether and
+when it does is the terminal's setting. Anywhere else the plugin raises one with
+`terminal-notifier`, `osascript` or `notify-send`; clicking that opens the command's app
+(Script Editor for `osascript`), not the terminal. `desktop = true` always uses a command.
 
 With notifications on, the check keeps running after you leave the inbox (about 30 points an
 hour), in any Neovim where the inbox has been opened. Several Neovims announce an event once
@@ -209,7 +214,7 @@ between them. `:Review ping` sends a sample.
 notify = {
   enabled = true,
   sound = "Glass",     -- a macOS system sound by name, a sound file's path, or false
-  desktop = true,      -- a desktop notification (a banner, on macOS)
+  desktop = "auto",    -- desktop notification: "auto" (see below), true or false
   status = "auto",     -- terminal status: "auto" asks the terminal; true or false
   background = true,   -- false: check only while the inbox is on screen
   on = { review_requested = true, new_commits = true, approved = true,
